@@ -1,7 +1,7 @@
-"""
+﻿"""
 generate_docs.py
 Creates the comprehensive, publication-grade Word document (.docx)
-for DriveGuard — Driver Safety System v5.
+for DMS — Driver Safety System v5.
 """
 
 import os
@@ -18,7 +18,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 
-DOCX_OUTPUT_PATH = "DriveGuard_Driver_Safety_System_Documentation.docx"
+DOCX_OUTPUT_PATH = "DMS_Driver_Safety_System_Documentation.docx"
 CHARTS_DIR = "reports_temp_charts"
 os.makedirs(CHARTS_DIR, exist_ok=True)
 
@@ -86,7 +86,7 @@ def generate_system_architecture_diagram():
     ax.set_xlim(0, 12.6)
     ax.set_ylim(0.4, 6.1)
     ax.axis('off')
-    plt.title("DriveGuard v5 — End-to-End System Architecture & Dataflow Pipeline",
+    plt.title("DMS v5 — End-to-End System Architecture & Dataflow Pipeline",
               fontsize=13, fontweight='bold', color='white', pad=14)
     plt.tight_layout()
     path = os.path.join(CHARTS_DIR, "architecture_pipeline.png")
@@ -319,7 +319,7 @@ def build_document():
     title_p = doc.add_paragraph()
     title_p.paragraph_format.space_before = Pt(36)
     title_p.paragraph_format.space_after = Pt(4)
-    title_run = title_p.add_run("DriveGuard: Driver Safety System v5")
+    title_run = title_p.add_run("DMS: Driver Safety System v5")
     title_run.font.name = "Calibri"
     title_run.font.size = Pt(26)
     title_run.font.bold = True
@@ -392,16 +392,16 @@ def build_document():
         "exponentially magnified in-cabin distractions, multiplying the likelihood of severe frontal collisions by up to 400%."
     )
 
-    doc.add_heading("1.2 Vision & Core Objectives of DriveGuard", level=2)
+    doc.add_heading("1.2 Vision & Core Objectives of DMS", level=2)
     doc.add_paragraph(
-        "DriveGuard (Advanced Driver Monitoring System — ADMS v5) is an industrial-grade, non-intrusive, edge-computed "
+        "DMS (Advanced Driver Monitoring System — ADMS v5) is an industrial-grade, non-intrusive, edge-computed "
         "driver safety system engineered to autonomously detect, evaluate, and mitigate vehicular safety risks in real time. "
         "Utilizing a standard monocular camera feed, the system continuously tracks driver ocular behaviors (Eye Aspect Ratio), "
         "oral yawning manifestations (Mouth Aspect Ratio), 3D head rotational Euler orientations (solvePnP pose estimation), "
         "iris gaze vectors, and unauthorized mobile phone usage (YOLOv8 deep learning object detection)."
     )
     doc.add_paragraph(
-        "Rather than treating detection events as isolated occurrences, DriveGuard integrates a multi-modal composite fatigue scoring "
+        "Rather than treating detection events as isolated occurrences, DMS integrates a multi-modal composite fatigue scoring "
         "engine (0–100 scale), dynamic ambient illumination compensation (Day/Dusk/Night modes), a 5-second baseline driver calibration "
         "routine, a dual-condition critical state monitor with autonomous OpenStreetMap rest stop discovery, an automotive-standard "
         "continuous driving break advisor (Rule of 2 Hours), rolling dashcam video buffering, and an interactive Flask SSE web telemetry dashboard."
@@ -409,7 +409,7 @@ def build_document():
 
     add_callout(
         doc,
-        "DriveGuard operates strictly on edge hardware, ensuring zero-latency detection without requiring internet access for core "
+        "DMS operates strictly on edge hardware, ensuring zero-latency detection without requiring internet access for core "
         "computer vision, alert generation, or dashcam recording. Internet connectivity is utilized exclusively for emergency telemetry dispatch "
         "(Gmail/Telegram) and geographic rest-stop lookups.",
         title="EDGE-COMPUTING DESIGN PRINCIPLE",
@@ -422,7 +422,7 @@ def build_document():
     # ---------------------------------------------------------
     doc.add_heading("2. End-to-End System Architecture", level=1)
     doc.add_paragraph(
-        "The DriveGuard architecture follows a decoupled, pipeline-driven paradigm designed for high throughput, thread safety, "
+        "The DMS architecture follows a decoupled, pipeline-driven paradigm designed for high throughput, thread safety, "
         "and modular extensibility. The system transitions from raw hardware video capture through pre-processing enhancement, "
         "parallel multi-modal detection, composite mathematical reasoning, and multi-tier action dispatching."
     )
@@ -431,7 +431,7 @@ def build_document():
     if os.path.exists(arch_img_path):
         doc.add_paragraph().paragraph_format.space_before = Pt(4)
         doc.add_picture(arch_img_path, width=Inches(6.8))
-        cap = doc.add_paragraph("Figure 2.1: DriveGuard v5 End-to-End Multi-Modal Pipeline & Dataflow Architecture")
+        cap = doc.add_paragraph("Figure 2.1: DMS v5 End-to-End Multi-Modal Pipeline & Dataflow Architecture")
         cap.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
         cap.paragraph_format.space_after = Pt(10)
         for r in cap.runs:
@@ -471,7 +471,7 @@ def build_document():
     # ---------------------------------------------------------
     doc.add_heading("3. Computer Vision & Machine Learning Algorithms", level=1)
     doc.add_paragraph(
-        "At the core of DriveGuard is a rigorous mathematical and machine learning foundation that converts 2D pixel matrices into "
+        "At the core of DMS is a rigorous mathematical and machine learning foundation that converts 2D pixel matrices into "
         "high-confidence biomechanical safety metrics."
     )
 
@@ -500,7 +500,7 @@ Average_EAR = ( EAR_Left + EAR_Right ) / 2.0""", language="math")
 
     doc.add_heading("3.2 Mouth Aspect Ratio (MAR) & Yawn Detection", level=2)
     doc.add_paragraph(
-        "Fatigue frequently manifests as excessive yawning before involuntary eye closures occur. DriveGuard computes the Mouth Aspect "
+        "Fatigue frequently manifests as excessive yawning before involuntary eye closures occur. DMS computes the Mouth Aspect "
         "Ratio (MAR) using 3 pairs of vertical inner lip landmarks and 1 pair of horizontal mouth corners:"
     )
     doc.add_paragraph("• Vertical Lip Pairs: (82, 87), (13, 14), (312, 317)\n• Horizontal Corner Pair: (78, 308)")
@@ -515,7 +515,7 @@ Average_EAR = ( EAR_Left + EAR_Right ) / 2.0""", language="math")
 
     doc.add_heading("3.3 3D Head Pose Estimation via Perspective-n-Point (solvePnP)", level=2)
     doc.add_paragraph(
-        "To reliably track head orientation in 3D Euclidean space without requiring depth cameras or stereoscopic hardware, DriveGuard "
+        "To reliably track head orientation in 3D Euclidean space without requiring depth cameras or stereoscopic hardware, DMS "
         "solves the Perspective-n-Point (PnP) problem using Levenberg-Marquardt optimization (cv2.SOLVEPNP_ITERATIVE)."
     )
     doc.add_paragraph(
@@ -575,7 +575,7 @@ if abs(yaw) > 90:
     doc.add_heading("3.4 Iris & Pupil Gaze Tracking (GazeDetector)", level=2)
     doc.add_paragraph(
         "Drivers frequently glance down at smartphones or infotainment consoles without tilting their head sufficiently to trip the head-pose "
-        "Euler limits. DriveGuard resolves this vulnerability through MediaPipe's refined iris model (landmarks 468 to 477)."
+        "Euler limits. DMS resolves this vulnerability through MediaPipe's refined iris model (landmarks 468 to 477)."
     )
     doc.add_paragraph(
         "By comparing the geometric center of the left and right irises (landmarks 468 and 473) against the bounding boundaries of the inner/outer "
@@ -590,7 +590,7 @@ if abs(yaw) > 90:
     doc.add_heading("3.5 Deep Learning Phone Detection with YOLOv8", level=2)
     doc.add_paragraph(
         "Mobile phone usage is detected via an integrated Ultralytics YOLOv8 nano neural network model ('yolov8n.pt'). "
-        "To ensure real-time performance on commodity hardware without dropping webcam FPS, DriveGuard introduces a three-tiered "
+        "To ensure real-time performance on commodity hardware without dropping webcam FPS, DMS introduces a three-tiered "
         "optimization strategy:"
     )
     doc.add_paragraph(
@@ -615,7 +615,7 @@ if abs(yaw) > 90:
         "drowsiness alarms, while drivers with unusually upright seating postures trigger false pitch alerts."
     )
     doc.add_paragraph(
-        "DriveGuard solves this through an autonomous 5-second baseline calibration upon system launch (or whenever the driver presses 'C'):"
+        "DMS solves this through an autonomous 5-second baseline calibration upon system launch (or whenever the driver presses 'C'):"
     )
     doc.add_paragraph(
         "• Baseline Sampling: Over a 5.0-second window, the calibrator collects valid open-eye EAR samples (filtering out involuntary blinks where EAR < 0.16) "
@@ -632,7 +632,7 @@ if abs(yaw) > 90:
         "Consumer webcams lack active near-infrared (NIR) sensors, resulting in severe image underexposure."
     )
     doc.add_paragraph(
-        "DriveGuard features an adaptive illumination engine that samples frame luminance every 15 frames via grayscale mean calculation, "
+        "DMS features an adaptive illumination engine that samples frame luminance every 15 frames via grayscale mean calculation, "
         "dynamically transitioning between three operational modes:"
     )
 
@@ -656,7 +656,7 @@ if abs(yaw) > 90:
     format_table(night_table, col_widths=[1.1, 1.6, 1.4, 1.5, 1.2], header_bg="1B365D")
 
     doc.add_paragraph(
-        "To prevent distortion artifacts that degrade MediaPipe and YOLO feature extraction, DriveGuard uses pre-computed 256-element "
+        "To prevent distortion artifacts that degrade MediaPipe and YOLO feature extraction, DMS uses pre-computed 256-element "
         "Look-Up Tables (LUTs) for zero-latency gamma mapping (O(1) pixel transformation):"
     )
     add_code_block(doc,
@@ -671,7 +671,7 @@ enhanced_frame = cv2.LUT(frame, lut)""", language="python")
 
     doc.add_heading("5.1 Composite Fatigue Scoring Engine (FatigueScoreCalculator)", level=2)
     doc.add_paragraph(
-        "Rather than relying on binary alert triggers, DriveGuard continuously computes a holistic composite fatigue score on a scale of 0 to 100. "
+        "Rather than relying on binary alert triggers, DMS continuously computes a holistic composite fatigue score on a scale of 0 to 100. "
         "The mathematical formulation synthesizes weighted contributions across multiple behavioral vectors:"
     )
 
@@ -698,7 +698,7 @@ enhanced_frame = cv2.LUT(frame, lut)""", language="python")
 
     doc.add_heading("5.2 Dual-Condition Critical State Monitor (CriticalStateMonitor)", level=2)
     doc.add_paragraph(
-        "When driver impairment reaches lethal thresholds, DriveGuard initiates a high-priority vehicle stoppage intervention. "
+        "When driver impairment reaches lethal thresholds, DMS initiates a high-priority vehicle stoppage intervention. "
         "The Critical State Monitor tracks two independent logical conditions (OR logic):"
     )
 
@@ -719,7 +719,7 @@ enhanced_frame = cv2.LUT(frame, lut)""", language="python")
 
     doc.add_heading("5.3 Autonomous Rest Place Finder via OpenStreetMap Overpass API", level=2)
     doc.add_paragraph(
-        "Upon entering a critical state, DriveGuard queries the OpenStreetMap Overpass API within a 5,000-meter (5 km) geographic radius "
+        "Upon entering a critical state, DMS queries the OpenStreetMap Overpass API within a 5,000-meter (5 km) geographic radius "
         "of the driver's current coordinates. The query targets petrol pumps, highway service stations, rest areas, cafes, and hotels:"
     )
     add_code_block(doc,
@@ -756,7 +756,7 @@ out body 5;""", language="text")
     doc.add_heading("6.1 Asynchronous Thread-Safe Audio Management (AlertManager)", level=2)
     doc.add_paragraph(
         "Conventional Text-to-Speech (TTS) libraries (such as pyttsx3) block the main thread during speech synthesis, causing critical "
-        "frame drops in OpenCV capture loops. DriveGuard solves this via a decoupled queue-based background worker thread:"
+        "frame drops in OpenCV capture loops. DMS solves this via a decoupled queue-based background worker thread:"
     )
     doc.add_paragraph(
         "• Native Windows SAPI TTS: Interfaced directly through win32com.client.Dispatch('SAPI.SpVoice'). Provides zero-latency, high-clarity "
@@ -772,7 +772,7 @@ out body 5;""", language="text")
 
     doc.add_heading("6.2 Cloud Emergency Notification Dispatch (EmergencyAlertSystem)", level=2)
     doc.add_paragraph(
-        "When critical fatigue persists, DriveGuard initiates autonomous cloud dispatch across two encrypted channels:"
+        "When critical fatigue persists, DMS initiates autonomous cloud dispatch across two encrypted channels:"
     )
     doc.add_paragraph(
         "1. Gmail SMTP SSL Alert: Connects via smtplib.SMTP_SSL('smtp.gmail.com', 465) using secure 16-character App Passwords. Dispatches "
@@ -790,7 +790,7 @@ out body 5;""", language="text")
     doc.add_heading("7. Dashcam Incident Recorder & Evidence Buffer", level=1)
     doc.add_paragraph(
         "In modern automotive safety compliance and insurance forensics, post-incident telemetry logs are insufficient without visual proof. "
-        "DriveGuard incorporates an automated, non-blocking Rolling Dashcam Buffer (IncidentClipRecorder):"
+        "DMS incorporates an automated, non-blocking Rolling Dashcam Buffer (IncidentClipRecorder):"
     )
     doc.add_paragraph(
         "• Circular Pre-Trigger Memory Buffer: A thread-safe Python collections.deque stores the most recent 125 frames (5.0 seconds at 25 FPS) "
@@ -810,15 +810,15 @@ out body 5;""", language="text")
 
     doc.add_heading("8.1 Flask Server-Sent Events (SSE) Live Telemetry", level=2)
     doc.add_paragraph(
-        "DriveGuard hosts a lightweight Flask web server providing real-time cockpit telemetry at http://127.0.0.1:5000. "
-        "Unlike traditional HTTP polling which introduces severe server overhead, DriveGuard implements Server-Sent Events (SSE) over a persistent "
+        "DMS hosts a lightweight Flask web server providing real-time cockpit telemetry at http://127.0.0.1:5000. "
+        "Unlike traditional HTTP polling which introduces severe server overhead, DMS implements Server-Sent Events (SSE) over a persistent "
         "HTTP connection (/stream) pushing JSON updates at 10 Hz (every 100ms)."
     )
 
     dash_img_path = "images/dashboard.png"
     if os.path.exists(dash_img_path):
         doc.add_picture(dash_img_path, width=Inches(6.8))
-        cap = doc.add_paragraph("Figure 8.1: DriveGuard Live Web Telemetry Dashboard Interface")
+        cap = doc.add_paragraph("Figure 8.1: DMS Live Web Telemetry Dashboard Interface")
         cap.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
         cap.paragraph_format.space_after = Pt(10)
         for r in cap.runs:
@@ -863,7 +863,7 @@ out body 5;""", language="text")
 
     doc.add_heading("8.3 Dynamic Matplotlib Graphing Engine (/api/graph)", level=2)
     doc.add_paragraph(
-        "DriveGuard features an embedded headless Matplotlib rendering engine within Flask that dynamically converts session CSV logs into "
+        "DMS features an embedded headless Matplotlib rendering engine within Flask that dynamically converts session CSV logs into "
         "high-resolution PNG telemetry charts across 7 analytical perspectives:\n"
         "1. EAR vs Time: Chronological eyelid opening and closing trajectory with marked drowsiness threshold line.\n"
         "2. MAR vs Time: Yawning amplitude progression across driving duration.\n"
@@ -879,7 +879,7 @@ out body 5;""", language="text")
     # ---------------------------------------------------------
     doc.add_heading("9. Comprehensive Source Code & Module Specification", level=1)
     doc.add_paragraph(
-        "Below is the complete engineering specification for every module in the DriveGuard repository, documenting class interfaces, "
+        "Below is the complete engineering specification for every module in the DMS repository, documenting class interfaces, "
         "key member methods, and runtime state variables."
     )
 
@@ -984,7 +984,7 @@ out body 5;""", language="text")
     format_table(cfg_table, col_widths=[1.2, 1.8, 1.1, 2.7], header_bg="1B365D")
 
     doc.add_heading("10.2 Command Line Interface (CLI) Execution Options", level=2)
-    doc.add_paragraph("DriveGuard provides versatile CLI arguments to support diverse operational modes:")
+    doc.add_paragraph("DMS provides versatile CLI arguments to support diverse operational modes:")
     add_code_block(doc,
 """# 1. Standard Execution (Default Webcam 0 + Live Flask Dashboard)
 python main.py
@@ -1018,7 +1018,7 @@ python web_only.py --port 5000""", language="bash")
 
     doc.add_heading("11.1 Real-World Hardware Benchmark Evaluation", level=2)
     doc.add_paragraph(
-        "DriveGuard was evaluated across diverse hardware environments to establish baseline latency and throughput profiles:"
+        "DMS was evaluated across diverse hardware environments to establish baseline latency and throughput profiles:"
     )
 
     bench_table = doc.add_table(rows=4, cols=5)
@@ -1043,16 +1043,16 @@ python web_only.py --port 5000""", language="bash")
     doc.add_heading("11.2 Edge Cases & Mitigation Strategies", level=2)
     doc.add_paragraph(
         "1. Heavy Eyewear & Sunglasses: Polarized sunglasses impede optical iris tracking and reduce ocular landmark contrast. "
-        "DriveGuard compensates by dynamically elevating head pose and yawning weight contributions when eye landmarks fall below tracking confidence.\n"
+        "DMS compensates by dynamically elevating head pose and yawning weight contributions when eye landmarks fall below tracking confidence.\n"
         "2. Night Darkness without Ambient Light: Although software gamma correction amplifies faint light sources, consumer RGB sensors "
         "cannot extract photons in pitch blackness. Industrial automotive deployment mandates active 850nm/940nm Near-Infrared (NIR) illumination.\n"
-        "3. High-Vibration Vehicle Shock: Mechanical vehicle vibrations cause momentary head-pose oscillations. DriveGuard dampens these "
+        "3. High-Vibration Vehicle Shock: Mechanical vehicle vibrations cause momentary head-pose oscillations. DMS dampens these "
         "via sliding window EMA smoothing and consecutive frame hysteresis."
     )
 
     doc.add_heading("11.3 Industrial Automotive Production Roadmap", level=2)
     doc.add_paragraph(
-        "To transition DriveGuard from a high-performance prototype into a certified Tier-1 automotive OEM module (ISO 26262 ASIL-B compliance), "
+        "To transition DMS from a high-performance prototype into a certified Tier-1 automotive OEM module (ISO 26262 ASIL-B compliance), "
         "the following architectural expansions are outlined:\n"
         "• CAN-Bus Vehicle Integration: Direct hardware interception of vehicle velocity, steering angle sensor (SAS), lane departure warning (LDW), "
         "and turn signal telemetry to contextualize driver head movements.\n"
@@ -1067,7 +1067,7 @@ python web_only.py --port 5000""", language="bash")
     # ---------------------------------------------------------
     doc.add_heading("12. Conclusion & Verification Summary", level=1)
     doc.add_paragraph(
-        "DriveGuard v5 represents an advanced, production-minded synthesis of modern edge computer vision, multi-modal sensor fusion, "
+        "DMS v5 represents an advanced, production-minded synthesis of modern edge computer vision, multi-modal sensor fusion, "
         "and proactive automotive safety engineering. By bridging the gap between raw algorithmic landmark extraction and actionable emergency "
         "intervention, the system provides a robust technological shield against driver fatigue, inattention, and vehicular fatalities."
     )
@@ -1077,3 +1077,4 @@ python web_only.py --port 5000""", language="bash")
 
 if __name__ == "__main__":
     build_document()
+

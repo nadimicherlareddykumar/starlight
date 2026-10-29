@@ -1,7 +1,7 @@
 """
 detectors/face_detectors.py
 ============================
-EAR, MAR, and Head Pose detectors — clean classes, no global state.
+EAR, MAR, and Head Pose detectors — robust, smoothed, low false-positive rates.
 """
 
 import math
@@ -42,8 +42,8 @@ def _ear(pts) -> float:
 
 @dataclass
 class EARDetector:
-    """Eye Aspect Ratio — tracks blinks and drowsiness."""
-    threshold: float   = 0.25
+    """Eye Aspect Ratio — tracks blinks and drowsiness with EMA smoothing."""
+    threshold: float   = 0.24
     blink_min_frames: int = 3
     drowsy_frames: int = 20
 
@@ -52,15 +52,17 @@ class EARDetector:
     blink_count: int   = field(default=0, init=False)
     _blink_open: bool  = field(default=True, init=False)
     is_drowsy:   bool  = field(default=False, init=False)
+    _smoothed_ear: float = field(default=0.28, init=False)
 
     def update(self, lm, w: int, h: int) -> float:
-        """Returns current EAR value."""
+        """Returns smoothed EAR value."""
         def pts(ids):
-            # Keep sub-pixel precision; integer rounding causes noisy EAR
-            # values on small laptop-camera feeds.
             return [(lm[i].x * w, lm[i].y * h) for i in ids]
 
-        ear = (_ear(pts(LEFT_EYE)) + _ear(pts(RIGHT_EYE))) / 2.0
+        raw_ear = (_ear(pts(LEFT_EYE)) + _ear(pts(RIGHT_EYE))) / 2.0
+        # Exponential moving average filter prevents single-frame noise spikes
+        self._smoothed_ear = 0.70 * self._smoothed_ear + 0.30 * raw_ear
+        ear = self._smoothed_ear
         closed = ear < self.threshold
 
         if closed:
@@ -96,18 +98,23 @@ def _mar(lm, w: int, h: int) -> float:
 
 @dataclass
 class MARDetector:
-    """Mouth Aspect Ratio — tracks yawns."""
-    # On this MediaPipe landmark scale, normal speech is normally below
-    # 0.20.  The prior 0.65 threshold missed ordinary yawns.
-    threshold:       float = 0.35
-    yawn_min_frames: int   = 18
+    """
+    Mouth Aspect Ratio — tracks yawns.
+    Normal speech and smiles produce MAR around 0.15–0.30.
+    A genuine yawn expands to >= 0.45.
+    """
+    threshold:       float = 0.45
+    yawn_min_frames: int   = 22
 
     yawn_frames: int  = field(default=0, init=False)
     yawn_count:  int  = field(default=0, init=False)
     is_yawning:  bool = field(default=False, init=False)
+    _smoothed_mar: float = field(default=0.15, init=False)
 
     def update(self, lm, w: int, h: int) -> float:
-        mar = _mar(lm, w, h)
+        raw_mar = _mar(lm, w, h)
+        self._smoothed_mar = 0.70 * self._smoothed_mar + 0.30 * raw_mar
+        mar = self._smoothed_mar
 
         if mar > self.threshold:
             self.yawn_frames += 1
@@ -134,10 +141,10 @@ class HeadPoseDetector:
     Calculates pitch / yaw / roll using solvePnP.
     Tracks sustained off-road head direction.
     """
-    pitch_low:    float = -20.0
-    pitch_high:   float =  20.0
-    yaw_limit:    float =  30.0
-    roll_limit:   float =  20.0
+    pitch_low:    float = -25.0
+    pitch_high:   float =  25.0
+    yaw_limit:    float =  35.0
+    roll_limit:   float =  35.0
     alert_frames: int   =  35
 
     head_frames:  int  = field(default=0, init=False)
@@ -154,10 +161,22 @@ class HeadPoseDetector:
     raw_pitch: float = field(default=0.0, init=False)
     raw_yaw:   float = field(default=0.0, init=False)
     raw_roll:  float = field(default=0.0, init=False)
+    _smooth_p: float = field(default=0.0, init=False)
+    _smooth_y: float = field(default=0.0, init=False)
+    _smooth_r: float = field(default=0.0, init=False)
 
     def update(self, lm, w: int, h: int):
         """Returns (pitch, yaw, roll) in degrees."""
-        self.raw_pitch, self.raw_yaw, self.raw_roll = self._solve(lm, w, h)
+        rp, ry, rr = self._solve(lm, w, h)
+        # Smoothing filters jitter
+        self._smooth_p = 0.65 * self._smooth_p + 0.35 * rp
+        self._smooth_y = 0.65 * self._smooth_y + 0.35 * ry
+        self._smooth_r = 0.65 * self._smooth_r + 0.35 * rr
+
+        self.raw_pitch = self._smooth_p
+        self.raw_yaw = self._smooth_y
+        self.raw_roll = self._smooth_r
+
         self.pitch = self.raw_pitch - self.baseline_pitch
         self.yaw = self.raw_yaw - self.baseline_yaw
         self.roll = self.raw_roll - self.baseline_roll
@@ -193,6 +212,9 @@ class HeadPoseDetector:
         self.baseline_pitch = float(pitch)
         self.baseline_yaw = float(yaw)
         self.baseline_roll = float(roll)
+        self._smooth_p = float(pitch)
+        self._smooth_y = float(yaw)
+        self._smooth_r = float(roll)
         self.reset()
 
     # ------------------------------------------------------------------

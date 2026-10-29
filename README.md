@@ -1,4 +1,4 @@
-# DriveGuard — Driver Safety System v5
+# DMS — Driver Safety System v5
 
 > Real-time AI-powered driver monitoring system that detects drowsiness,
 > yawning, head distraction, and phone usage — with emergency alerts,
@@ -377,7 +377,7 @@ Developed by Sneha kansal using OpenCV, MediaPipe, YOLOv8, Flask, and Python.
 
 
 
-<!-- # DriveGuard — Driver Safety System v5
+<!-- # DMS — Driver Safety System v5
 
 > Real-time AI-powered driver monitoring system that detects drowsiness,
 > yawning, head distraction, and phone usage — with emergency alerts,

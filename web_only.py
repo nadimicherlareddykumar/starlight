@@ -14,13 +14,13 @@ import time
 import threading
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="DriveGuard History Viewer")
+    parser = argparse.ArgumentParser(description="DMS History Viewer")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
     print("\n" + "="*50)
-    print("  DriveGuard — History & Report Viewer")
+    print("  DMS — History & Report Viewer")
     print("="*50)
     print(f"\n  Dashboard : http://127.0.0.1:{args.port}")
     print(f"  History   : http://127.0.0.1:{args.port}/history")

@@ -84,7 +84,7 @@ class ScorecardGenerator:
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>DriveGuard — Safety Scorecard ({session_id})</title>
+<title>DMS — Safety Scorecard ({session_id})</title>
 <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@500;600;700&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
 <style>
   :root {{
@@ -209,7 +209,7 @@ class ScorecardGenerator:
 <body>
 <div class="card-container">
   <div class="header">
-    <div class="brand">DRIVEGUARD <span>SCORECARD</span></div>
+    <div class="brand">DMS <span>SCORECARD</span></div>
     <div class="badge-session">{summary.get('session_date', 'Date')} | {session_id}</div>
   </div>
 

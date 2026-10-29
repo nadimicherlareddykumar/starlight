@@ -1,8 +1,8 @@
 @echo off
-title DriveGuard - Driver Safety System
+title DMS - Driver Safety System
 cd /d "%~dp0"
 echo ===================================================
-echo   Starting DriveGuard - Driver Safety System
+echo   Starting DMS - Driver Safety System
 echo ===================================================
 .\.venv\Scripts\python.exe main.py
 pause

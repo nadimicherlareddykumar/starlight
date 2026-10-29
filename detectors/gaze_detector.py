@@ -4,11 +4,12 @@ detectors/gaze_detector.py
 Pupil / Iris Gaze Tracking using MediaPipe refined landmarks (468-477).
 Detects whether the driver is looking forward (CENTER), looking down (at a phone/lap),
 or looking left/right (mirrors/windows).
+Features baseline calibration to eliminate laptop-screen false positives.
 """
 
 import logging
 from dataclasses import dataclass, field
-from typing import Tuple, Optional
+from typing import Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,18 @@ class GazeDetector:
     vertical_ratio: float = field(default=0.5, init=False)
     looking_down_frames: int = field(default=0, init=False)
     is_looking_down: bool = field(default=False, init=False)
-    down_threshold_frames: int = 25  # ~0.8s @ 30fps
+    down_threshold_frames: int = 40  # ~1.3s @ 30fps
+
+    # Calibration baselines
+    baseline_h_ratio: float = 0.50
+    baseline_v_ratio: float = 0.55
+
+    def set_baseline(self, h_ratio: float, v_ratio: float):
+        """Calibrate the driver's natural forward-looking eye ratios."""
+        self.baseline_h_ratio = float(h_ratio)
+        self.baseline_v_ratio = float(v_ratio)
+        self.reset()
+        logger.info(f"[GazeDetector] Baseline calibrated: H={self.baseline_h_ratio:.2f}, V={self.baseline_v_ratio:.2f}")
 
     def update(self, lm, w: int, h: int) -> Tuple[str, float, float]:
         """
@@ -81,20 +93,23 @@ class GazeDetector:
             self.horizontal_ratio = round(float(h_ratio), 2)
             self.vertical_ratio = round(float(v_ratio), 2)
 
-            # Classify direction
-            if v_ratio > 0.68:
+            # Looking down requires significant drop below baseline
+            # Normal gaze stays near baseline; looking down at lap/phone pulls v_ratio >= 0.78
+            down_cutoff = max(0.78, self.baseline_v_ratio + 0.18)
+
+            if v_ratio >= down_cutoff:
                 direction = "LOOKING DOWN"
                 self.looking_down_frames += 1
             else:
-                self.looking_down_frames = max(0, self.looking_down_frames - 1)
-                if h_ratio < 0.38:
+                self.looking_down_frames = max(0, self.looking_down_frames - 2)
+                if h_ratio < 0.35:
                     direction = "LOOKING RIGHT"
-                elif h_ratio > 0.62:
+                elif h_ratio > 0.65:
                     direction = "LOOKING LEFT"
                 else:
                     direction = "CENTER"
 
-            self.is_looking_down = self.looking_down_frames >= self.down_threshold_frames
+            self.is_looking_down = (self.looking_down_frames >= self.down_threshold_frames)
             self.gaze_direction = direction
             return self.gaze_direction, self.horizontal_ratio, self.vertical_ratio
 

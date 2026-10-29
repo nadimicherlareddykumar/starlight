@@ -2,10 +2,10 @@
 detectors/calibrator.py
 =======================
 Driver Baseline Auto-Calibration.
-Measures driver's natural open-eye EAR and resting head posture during the
-first 5 seconds of driving (or upon pressing 'C').
-Dynamically adapts EAR thresholds and resting head-pose offsets to eliminate
-false positives caused by different facial morphologies.
+Measures driver's natural open-eye EAR, resting head posture, and gaze angles
+during the first 5 seconds of driving (or upon pressing 'C').
+Dynamically adapts EAR thresholds, resting head-pose offsets, and gaze baselines
+to eliminate false positives caused by different facial morphologies and webcam angles.
 """
 
 import time
@@ -19,8 +19,9 @@ class DriverCalibrator:
     """
     Calibrates personalized driver thresholds:
       - Baseline open-eye EAR (filters out blinks)
-      - Personalized drowsy threshold = baseline_ear * 0.75 (clamped to [0.18, 0.32])
+      - Personalized drowsy threshold = baseline_ear * 0.72 (clamped to [0.18, 0.28])
       - Resting head pose offsets (pitch, yaw, roll)
+      - Resting gaze ratios (horizontal, vertical)
     """
 
     def __init__(self, duration_sec: float = 5.0, min_samples: int = 40):
@@ -35,13 +36,17 @@ class DriverCalibrator:
         self._pitch_samples = []
         self._yaw_samples = []
         self._roll_samples = []
+        self._h_samples = []
+        self._v_samples = []
 
         # Results
-        self.baseline_ear: float = 0.30
-        self.calibrated_ear_threshold: float = 0.25
+        self.baseline_ear: float = 0.28
+        self.calibrated_ear_threshold: float = 0.22
         self.resting_pitch: float = 0.0
         self.resting_yaw: float = 0.0
         self.resting_roll: float = 0.0
+        self.resting_h_ratio: float = 0.50
+        self.resting_v_ratio: float = 0.55
         self.summary_text: str = ""
 
     def start_calibration(self):
@@ -53,10 +58,21 @@ class DriverCalibrator:
         self._pitch_samples.clear()
         self._yaw_samples.clear()
         self._roll_samples.clear()
+        self._h_samples.clear()
+        self._v_samples.clear()
         self.summary_text = "Calibrating... Look forward naturally"
         logger.info("[Calibrator] Started baseline calibration...")
 
-    def update(self, ear: float, pitch: float, yaw: float, roll: float, face_detected: bool) -> bool:
+    def update(
+        self,
+        ear: float,
+        pitch: float,
+        yaw: float,
+        roll: float,
+        face_detected: bool,
+        h_ratio: float = 0.5,
+        v_ratio: float = 0.5,
+    ) -> bool:
         """
         Feed current frame metrics.
         Returns True when calibration just finished on this frame.
@@ -75,6 +91,8 @@ class DriverCalibrator:
             self._pitch_samples.append(pitch)
             self._yaw_samples.append(yaw)
             self._roll_samples.append(roll)
+            self._h_samples.append(h_ratio)
+            self._v_samples.append(v_ratio)
 
         elapsed = time.time() - self.start_time
         if elapsed >= self.duration_sec and len(self._ear_samples) >= self.min_samples:
@@ -90,7 +108,6 @@ class DriverCalibrator:
         elapsed = time.time() - self.start_time
         time_progress = elapsed / max(0.1, self.duration_sec)
         sample_progress = len(self._ear_samples) / max(1, self.min_samples)
-        # Do not display a finished bar while still waiting for face samples.
         return min(99.0, max(0.0, min(time_progress, sample_progress) * 100.0))
 
     def get_time_left(self) -> float:
@@ -107,15 +124,19 @@ class DriverCalibrator:
         if self._ear_samples:
             # 65th percentile represents natural open-eye state without micro-closures
             self.baseline_ear = float(np.percentile(self._ear_samples, 65))
-            # 75% of baseline is standard ophthalmological drowsy ratio
-            raw_threshold = self.baseline_ear * 0.75
-            # Clamp between 0.18 and 0.32 to ensure safety limits
-            self.calibrated_ear_threshold = round(float(np.clip(raw_threshold, 0.18, 0.32)), 3)
+            # 72% of baseline is robust drowsy threshold
+            raw_threshold = self.baseline_ear * 0.72
+            # Clamp between 0.18 and 0.28 to prevent false positives from naturally wide eyes
+            self.calibrated_ear_threshold = round(float(np.clip(raw_threshold, 0.18, 0.28)), 3)
 
         if self._pitch_samples:
             self.resting_pitch = round(float(np.median(self._pitch_samples)), 1)
             self.resting_yaw = round(float(np.median(self._yaw_samples)), 1)
             self.resting_roll = round(float(np.median(self._roll_samples)), 1)
+
+        if self._v_samples:
+            self.resting_h_ratio = round(float(np.median(self._h_samples)), 2)
+            self.resting_v_ratio = round(float(np.median(self._v_samples)), 2)
 
         self.summary_text = (
             f"CALIBRATED: EAR {self.calibrated_ear_threshold:.3f} "
@@ -124,5 +145,6 @@ class DriverCalibrator:
         logger.info(
             f"[Calibrator] Done! Baseline EAR={self.baseline_ear:.3f}, "
             f"Threshold={self.calibrated_ear_threshold:.3f}, "
-            f"Resting Head=(P:{self.resting_pitch}, Y:{self.resting_yaw}, R:{self.resting_roll})"
+            f"Resting Head=(P:{self.resting_pitch}, Y:{self.resting_yaw}, R:{self.resting_roll}), "
+            f"Resting Gaze=(H:{self.resting_h_ratio}, V:{self.resting_v_ratio})"
         )
