@@ -52,6 +52,12 @@ _state = {
     "driving_time": "00:00",
     "break_due": False,
     "break_remaining": "02h 00m",
+    "transformer_available": False,
+    "transformer_ready": False,
+    "transformer_state": "UNAVAILABLE",
+    "transformer_confidence": None,
+    "transformer_probs": None,
+    "transformer_buffer_pct": 0.0,
 }
 _state_lock = threading.Lock()
 

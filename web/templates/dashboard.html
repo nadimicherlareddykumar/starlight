@@ -224,6 +224,7 @@ header{display:flex;align-items:center;justify-content:space-between;
         <div class="fstat"><div class="fstat-num" id="s-stint">00:00</div><div class="fstat-lbl">DRIVE STINT</div></div>
         <div class="fstat"><div class="fstat-num" id="s-fps">0</div><div class="fstat-lbl">FPS</div></div>
         <div class="fstat"><div class="fstat-num" id="s-time">00:00</div><div class="fstat-lbl">SESSION</div></div>
+        <div class="fstat"><div class="fstat-num" id="s-tx" style="font-size:13px;color:var(--muted,#8b949e);">NO MODEL</div><div class="fstat-lbl">TRANSFORMER</div></div>
       </div>
     </div>
   </div>
@@ -474,6 +475,22 @@ es.onmessage = e => {
   if(stintEl){
     stintEl.textContent = d.driving_time || '00:00';
     stintEl.style.color = d.break_due ? '#f85149' : (d.is_calibrating ? 'var(--cyan)' : 'var(--cyan)');
+  }
+
+  // Temporal Sequence Transformer status
+  const txEl = document.getElementById('s-tx');
+  if(txEl){
+    if(d.transformer_available && d.transformer_ready){
+      const pct = d.transformer_confidence != null ? ' ' + Math.round(d.transformer_confidence * 100) + '%' : '';
+      txEl.textContent = (d.transformer_state || 'READY') + pct;
+      txEl.style.color = d.transformer_state === 'ALERT' ? '#3fb950' : d.transformer_state === 'DROWSY' ? '#f85149' : '#f0883e';
+    } else if(d.transformer_available){
+      txEl.textContent = 'WARM ' + Math.round(d.transformer_buffer_pct || 0) + '%';
+      txEl.style.color = '#d29922';
+    } else {
+      txEl.textContent = 'NO MODEL';
+      txEl.style.color = 'var(--muted, #8b949e)';
+    }
   }
 
   // Counts

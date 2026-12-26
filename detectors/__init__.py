@@ -4,11 +4,12 @@ from .fatigue_score import FatigueScoreCalculator
 from .night_enhancer import NightEnhancer
 from .gaze_detector import GazeDetector
 from .calibrator import DriverCalibrator
+from .temporal_transformer import TemporalTransformerDetector
 
 __all__ = [
     "EARDetector", "MARDetector", "HeadPoseDetector",
     "PhoneDetector", "FatigueScoreCalculator", "NightEnhancer",
-    "GazeDetector", "DriverCalibrator"
+    "GazeDetector", "DriverCalibrator", "TemporalTransformerDetector",
 ]
 
 

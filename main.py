@@ -27,7 +27,8 @@ import yaml
 from alerts import AlertManager
 from detectors import (EARDetector, MARDetector, HeadPoseDetector,
                        PhoneDetector, FatigueScoreCalculator, NightEnhancer,
-                       GazeDetector, DriverCalibrator)
+                       GazeDetector, DriverCalibrator,
+                       TemporalTransformerDetector)
 from ui import HUDRenderer
 from reports import SessionReporter
 from emergency import EmergencyAlertSystem
@@ -162,6 +163,17 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
     night_enh = NightEnhancer()
     gaze_d = GazeDetector()
     start_time = time.time()
+
+    # Optional Temporal Sequence Transformer (requires trained checkpoint)
+    c_tx = cfg.get("temporal_transformer", {})
+    tx_d = TemporalTransformerDetector(
+        enabled=bool(c_tx.get("enabled", True)),
+        model_path=str(c_tx.get("model_path", "models/temporal_transformer.pt")),
+        window_size=int(c_tx.get("window_size", 30)),
+        min_frames=int(c_tx.get("min_frames", 15)),
+        confidence_threshold=float(c_tx.get("confidence_threshold", 0.60)),
+        device=str(c_tx.get("device", "cpu")),
+    )
 
     # Calibration & Break Advisor
     c_cal = cfg.get("calibration", {})
@@ -315,6 +327,7 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
             rgb = cv2.cvtColor(mp_frame, cv2.COLOR_BGR2RGB)
             res = face_mesh.process(rgb)
             ear_val = mar_val = pitch = yaw = roll = 0.0
+            h_ratio = v_ratio = 0.5
 
             if res.multi_face_landmarks:
                 face_missing_since = None
@@ -468,6 +481,15 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                 alert_m.set_alert("head", False)
                 alert_m.set_alert("gaze", False)
 
+            # ── Temporal Sequence Transformer (optional trained model) ─
+            tx_res = tx_d.update(
+                ear=ear_val, mar=mar_val,
+                pitch=pitch, yaw=yaw, roll=roll,
+                gaze_h=h_ratio, gaze_v=v_ratio,
+                phone_detected=phone_detected,
+                face_detected=(res.multi_face_landmarks is not None),
+            )
+
             # ── Composite Fatigue Score ───────────────────────────────
             fatigue_score = fatigue_calc.calculate(
                 ear=ear_val, mar=mar_val,
@@ -549,6 +571,12 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                     driving_time=break_status["elapsed_str"],
                     break_due=break_status["break_due"],
                     break_remaining=break_status["remaining_str"],
+                    transformer_available=tx_res["available"],
+                    transformer_ready=tx_res["ready"],
+                    transformer_state=tx_res["state"],
+                    transformer_confidence=tx_res["confidence"],
+                    transformer_probs=tx_res["probs"],
+                    transformer_buffer_pct=tx_res["buffer_pct"],
                 )
 
             # ── HUD Drawing ───────────────────────────────────────────
@@ -569,6 +597,16 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                     calibrator.summary_text,
                 )
             hud.draw_break_status(frame, break_status["elapsed_str"], break_status["break_due"])
+            if tx_res["available"] and tx_res["ready"]:
+                tx_label = f"TX: {tx_res['state']} ({tx_res['confidence']:.0%})"
+                tx_color = (0, 200, 0) if tx_res["state"] == "ALERT" else (0, 140, 255) if tx_res["state"] != "DROWSY" else (0, 0, 220)
+            elif tx_res["available"]:
+                tx_label = f"TX: WARMING ({tx_res['buffer_pct']:.0f}%)"
+                tx_color = (0, 200, 255)
+            else:
+                tx_label = "TX: NO MODEL"
+                tx_color = (140, 140, 140)
+            cv2.putText(frame, tx_label, (W - 220, H - 40), cv2.FONT_HERSHEY_SIMPLEX, 0.45, tx_color, 1)
 
             if update_frame:
                 update_frame(frame)
@@ -590,6 +628,7 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                 hp_d.reset()
                 gaze_d.reset()
                 phone_d.reset()
+                tx_d.reset()
                 break_adv.reset()
                 for a_id in ("drowsy", "yawn", "head", "gaze", "phone", "driver_missing", "stop_now"):
                     alert_m.set_alert(a_id, False)
