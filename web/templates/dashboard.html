@@ -224,7 +224,15 @@ header{display:flex;align-items:center;justify-content:space-between;
         <div class="fstat"><div class="fstat-num" id="s-stint">00:00</div><div class="fstat-lbl">DRIVE STINT</div></div>
         <div class="fstat"><div class="fstat-num" id="s-fps">0</div><div class="fstat-lbl">FPS</div></div>
         <div class="fstat"><div class="fstat-num" id="s-time">00:00</div><div class="fstat-lbl">SESSION</div></div>
+        <div class="fstat"><div class="fstat-num" id="s-strikes" style="color:var(--green,#3fb950);">0/3</div><div class="fstat-lbl">STRIKES</div></div>
+        <div class="fstat"><div class="fstat-num" id="s-perclos" style="color:var(--muted,#8b949e);">--</div><div class="fstat-lbl">PERCLOS 60S</div></div>
         <div class="fstat"><div class="fstat-num" id="s-tx" style="font-size:13px;color:var(--muted,#8b949e);">NO MODEL</div><div class="fstat-lbl">TRANSFORMER</div></div>
+      </div>
+      <div id="tx-probs" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:12px;">
+        <div style="flex:1;min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted,#8b949e);margin-bottom:3px;"><span>ALERT</span><span id="txp-ALERT">—</span></div><div class="pbar-track"><div class="pbar-fill" id="txb-ALERT" style="width:0%;background:#3fb950;"></div></div></div>
+        <div style="flex:1;min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted,#8b949e);margin-bottom:3px;"><span>DROWSY</span><span id="txp-DROWSY">—</span></div><div class="pbar-track"><div class="pbar-fill" id="txb-DROWSY" style="width:0%;background:#f85149;"></div></div></div>
+        <div style="flex:1;min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted,#8b949e);margin-bottom:3px;"><span>YAWN</span><span id="txp-YAWN">—</span></div><div class="pbar-track"><div class="pbar-fill" id="txb-YAWN" style="width:0%;background:#d29922;"></div></div></div>
+        <div style="flex:1;min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted,#8b949e);margin-bottom:3px;"><span>DISTRACTED</span><span id="txp-DISTRACTED">—</span></div><div class="pbar-track"><div class="pbar-fill" id="txb-DISTRACTED" style="width:0%;background:#f0883e;"></div></div></div>
       </div>
     </div>
   </div>
@@ -477,7 +485,26 @@ es.onmessage = e => {
     stintEl.style.color = d.break_due ? '#f85149' : (d.is_calibrating ? 'var(--cyan)' : 'var(--cyan)');
   }
 
-  // Temporal Sequence Transformer status
+  // Drowsy Strikes & PERCLOS (60s)
+  const strEl = document.getElementById('s-strikes');
+  if(strEl){
+    const sc = d.drowsy_strikes || 0;
+    const sm = d.max_drowsy_strikes || 3;
+    strEl.textContent = d.pull_over_latched ? `${sc}/${sm}!` : `${sc}/${sm}`;
+    strEl.style.color = d.pull_over_latched ? '#f85149' : sc >= sm - 1 && sc > 0 ? '#f0883e' : '#3fb950';
+  }
+  const pcEl = document.getElementById('s-perclos');
+  if(pcEl){
+    if(d.perclos_valid && d.perclos != null){
+      pcEl.textContent = d.perclos.toFixed(1) + '%';
+      pcEl.style.color = d.perclos >= 30 ? '#f85149' : d.perclos >= 15 ? '#f0883e' : '#3fb950';
+    } else {
+      pcEl.textContent = '--';
+      pcEl.style.color = 'var(--muted, #8b949e)';
+    }
+  }
+
+  // Temporal Sequence Transformer status & live probability bars
   const txEl = document.getElementById('s-tx');
   if(txEl){
     if(d.transformer_available && d.transformer_ready){
@@ -492,6 +519,13 @@ es.onmessage = e => {
       txEl.style.color = 'var(--muted, #8b949e)';
     }
   }
+  ['ALERT','DROWSY','YAWN','DISTRACTED'].forEach(cls => {
+    const p = d.transformer_probs && d.transformer_probs[cls] != null ? d.transformer_probs[cls] : null;
+    const lbl = document.getElementById('txp-' + cls);
+    const bar = document.getElementById('txb-' + cls);
+    if(lbl) lbl.textContent = p == null ? '—' : Math.round(p * 100) + '%';
+    if(bar) bar.style.width = p == null ? '0%' : Math.round(p * 100) + '%';
+  });
 
   // Counts
   document.getElementById('c-blinks').textContent = d.blink_count||0;

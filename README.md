@@ -1,277 +1,117 @@
-# DMS — Driver Safety System v5
+# DriveGuard — AI-Powered Driver Safety & Monitoring System (DMS)
 
-> Real-time AI-powered driver monitoring system that detects drowsiness,
-> yawning, head distraction, and phone usage — with emergency alerts,
-> live web dashboard, GPS-based rest place suggestions, and session reports.
+> Real-time multi-modal Driver Monitoring System detecting drowsiness, yawning, head distraction, gaze deviation, phone usage, and driver absence — enhanced with adaptive baseline calibration, a lightweight **Temporal Sequence Transformer**, synthesized automotive chimes, emergency alerts, and a live Flask web dashboard.
 
 ---
 
 ## Features
 
-### Core Detection
-| Feature | Method | Alert Trigger |
-|---|---|---|
-| Drowsiness | Eye Aspect Ratio (EAR) via MediaPipe | Eyes closed ~0.7s |
-| Yawning | Mouth Aspect Ratio (MAR) via MediaPipe | Mouth open ~0.6s |
-| Head Distraction | solvePnP Euler angles (pitch/yaw/roll) | Head off-road ~1.2s |
-| Phone Detection | YOLOv8 (conf >= 70%) | Phone in frame |
-| Night/Low-light | Auto brightness detect + adaptive thresholds | DAY/DUSK/NIGHT mode auto-switch |
-
-### Fatigue Score System
-- Combined **0–100 fatigue score** from EAR + MAR + Head + Phone
-- Risk levels: `LOW` / `MODERATE` / `HIGH` / `CRITICAL`
-- Real-time color-coded ring on web dashboard
-
-### Night / Low-Light Mode
-System automatically detects ambient brightness every 15 frames and switches between 3 modes:
-
-| Mode | Brightness | EAR Threshold | MAR Threshold |
-|---|---|---|---|
-| DAY | > 100 | 0.25 | 0.65 |
-| DUSK | 60–100 | 0.22 | 0.60 |
-| NIGHT | < 60 | 0.20 | 0.55 |
-
-- Thresholds automatically relax in dark — more sensitive detection
-- Screen pe **DAY / DUSK / NIGHT** indicator dikhta hai with brightness value
-- `NightEnhancer` class — `detectors/night_enhancer.py`
-- Note: Consumer webcam mein IR sensor nahi hota — very dark conditions mein hardware upgrade needed (IR camera)
-
-### Critical State Monitor
-Two conditions trigger a **"Stop Vehicle Now"** alert:
-
-| Condition | Trigger |
-|---|---|
-| A — Drowsy + Head Tilt | Both sustained for **20 seconds** |
-| B — High Fatigue | Score 75+ for **10 seconds** |
-
-On trigger:
-- Urgent voice alert
-- Nearest rest places shown on screen (OpenStreetMap, 5km radius)
-- Email + Telegram sent to emergency contact with location + rest places
-
-### Emergency Alerts
-- **Gmail** — Email with location + rest places + Google Maps link
-- **Telegram Bot** — Instant message with same info
-- **IP-based Location** — City/region + Google Maps link (~1-5km accurate)
-- **Cooldown** — 10 minutes between alerts (configurable)
-
-### Web Dashboard (Flask)
-- Live real-time dashboard at `http://127.0.0.1:5000`
-- Fatigue score ring, EAR/MAR bars, status indicators, head pose
-- Session summary cards + graphs after session ends
-- History page with all past sessions + 7 graph types
-- Works during session AND after webcam is closed
-
-### Session Reports (CSV)
-Two files auto-generated per session in `reports/sessions/`:
-- `*_frames.csv` — per-frame EAR, MAR, pitch, yaw, fatigue score
-- `*_summary.csv` — total session summary with risk level
-
-### Voice Alerts
-- Windows native SAPI TTS (win32com) — no internet needed
-- Queue-based system — never blocks the main detection loop
+- **Core Detection:**
+  - **Drowsiness (EAR):** MediaPipe FaceMesh (478 landmarks) with EMA smoothing and 5-second auto-calibrated threshold.
+  - **Yawning (MAR):** Sustained mouth-opening detection with talking-rejection threshold (`0.45` default).
+  - **Head Pose Distraction:** OpenCV `solvePnP` Euler angles (`pitch`, `yaw`, `roll`) relative to calibrated resting posture.
+  - **Gaze Tracking:** Iris landmark tracking (`FORWARD` / `LEFT` / `RIGHT` / `LOOKING DOWN`) with calibrated baseline.
+  - **Phone Detection:** YOLOv8n (`yolov8n.pt`, every 2nd frame) with leaky-integrator persistence.
+  - **Driver Presence & Camera Loss:** Alerts after 3s without a face or 2s without camera frames.
+- **Temporal Sequence Transformer (`detectors/temporal_transformer.py`):**
+  - Lightweight 2-layer PyTorch Transformer Encoder (`d_model=64`, `4` heads, sinusoidal positional encoding, learned attention pooling).
+  - Processes a rolling 30-frame window of 9 features (`ear`, `mar`, `pitch/45`, `yaw/45`, `roll/45`, `gaze_h`, `gaze_v`, `phone`, `face_detected`) into `ALERT` / `DROWSY` / `YAWN` / `DISTRACTED` (~`1.4 ms`/frame on CPU).
+  - Graceful fallback when untrained (`TX: NO MODEL`). Supports optional `fusion: true` in config to dampen brief false alarms.
+- **Adaptive Night / Low-Light Mode (`detectors/night_enhancer.py`):**
+  - Auto-switches `DAY` / `DUSK` / `NIGHT` with gamma LUT enhancement and small EAR/phone sensitivity offsets.
+- **Multi-Channel Non-Blocking Alerts:**
+  - Priority-tiered **synthesized automotive WAV chimes** (22.05 kHz harmonic chords, zero external audio files).
+  - Asynchronous **Windows SAPI TTS** voice guidance (`pywin32`, `pyttsx3` fallback).
+  - Optional **Telegram** & **Gmail SMTP** emergency alerts with IP-based location and nearby OpenStreetMap rest stops.
+- **Live Web Dashboard & Reporting:**
+  - Flask SSE + MJPEG live stream at `http://127.0.0.1:5000`, session history & Matplotlib graphs at `/history`.
+  - Per-frame CSV logs, session summary CSV, and styled HTML Safety Scorecards (`A+` to `F`).
+  - Offline history viewer via `web_only.py` / `view_history.bat`.
 
 ---
 
 ## Project Structure
 
-```
-driver_safety/
-├── main.py                        # Entry point
-├── web_only.py                    # Standalone history viewer
-├── debug_emergency.py             # Debug emergency alerts
-├── config.yaml                    # All thresholds (edit here, not in code)
-├── requirements.txt
-│
+```text
+DriveGuard-Driver-Safety-System/
+├── main.py                              # Live monitoring entry point
+├── web_only.py                          # Standalone history & report viewer
+├── config.example.yaml                  # Safe configuration template (no secrets)
+├── requirements.txt                     # Python dependencies
+├── run.bat / view_history.bat           # Windows launchers
 ├── detectors/
-│   ├── face_detectors.py          # EAR, MAR, HeadPose detector classes
-│   ├── phone_detector.py          # YOLOv8 phone detection
-│   ├── fatigue_score.py           # 0-100 fatigue score calculator
-│   └── night_enhancer.py          # Auto brightness detect + DAY/DUSK/NIGHT adaptive thresholds
-│
-├── alerts/
-│   └── alert_manager.py           # Beep + TTS with cooldown (queue-based)
-│
-├── safety/
-│   └── critical_state_monitor.py  # 2-condition critical state tracker
-│                                  # + OpenStreetMap rest place finder
-│
-├── emergency/
-│   └── emergency_alert.py         # Gmail + Telegram alerts with location
-│
-├── reports/
-│   └── session_reporter.py        # CSV frame log + session summary
-│
-├── ui/
-│   └── hud.py                     # All OpenCV drawing logic
-│
-└── web/
-    ├── server.py                  # Flask server + SSE + graph API
-    └── templates/
-        ├── dashboard.html         # Live dashboard UI
-        └── history.html           # Session history + graphs
+│   ├── face_detectors.py                # EAR, MAR, HeadPose (solvePnP)
+│   ├── gaze_detector.py                 # Iris gaze direction tracking
+│   ├── phone_detector.py                # YOLOv8n phone detector
+│   ├── calibrator.py                    # 5s baseline driver calibration
+│   ├── night_enhancer.py                # DAY/DUSK/NIGHT adaptive enhancement
+│   ├── fatigue_score.py                 # Weighted 0–100 composite fatigue score
+│   └── temporal_transformer.py          # PyTorch Temporal Sequence Transformer
+├── training/
+│   ├── prepare_labeled_csv.py           # Draft label exporter from session CSVs
+│   └── train_temporal_transformer.py    # Session-grouped training + plots + ONNX export
+├── alerts/alert_manager.py              # Synthesized chimes + async SAPI TTS
+├── safety/                              # CriticalStateMonitor, BreakAdvisor, IncidentRecorder
+├── emergency/emergency_alert.py         # Telegram + Gmail alerts with IP location
+├── reports/                             # Streaming CSVs + HTML Safety Scorecards
+├── ui/hud.py                            # OpenCV HUD renderer
+└── web/                                 # Flask server, live dashboard & history templates
 ```
 
 ---
 
-## Setup
+## Setup & Configuration (Windows)
 
-### 1. Install Dependencies
-
-```bash
-pip install -r requirements.txt
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+copy config.example.yaml config.yaml
 ```
 
-### 2. Configure Emergency Alerts (Optional)
+### Credentials via Environment Variables (Recommended)
+Keep secrets out of `config.yaml`:
 
-Edit `config.yaml`:
-
-#### Gmail Setup
-1. Go to [myaccount.google.com](https://myaccount.google.com) → Security
-2. Enable **2-Step Verification**
-3. Go to **App Passwords** → Select Mail + Windows Computer
-4. Copy the 16-digit password
-
-```yaml
-emergency:
-  enabled: true
-  gmail:
-    enabled: true
-    sender_email:   "your.email@gmail.com"
-    app_password:   "xxxx xxxx xxxx xxxx"
-    receiver_email: "contact@gmail.com"
+```powershell
+setx DRIVEGUARD_TELEGRAM_TOKEN "your_bot_token"
+setx DRIVEGUARD_TELEGRAM_CHAT_ID "your_chat_id"
+setx DRIVEGUARD_GMAIL_SENDER "you@gmail.com"
+setx DRIVEGUARD_GMAIL_APP_PASSWORD "your_app_password"
+setx DRIVEGUARD_GMAIL_RECEIVER "contact@gmail.com"
 ```
 
-#### Telegram Setup
-1. Message [@BotFather](https://t.me/BotFather) → `/newbot`
-2. Copy the bot token
-3. Message [@userinfobot](https://t.me/userinfobot) → get your chat ID
-4. Start your new bot (send `/start` to it)
-
-```yaml
-  telegram:
-    enabled: true
-    bot_token: "1234567890:ABCdef..."
-    chat_id:   "123456789"
-```
-
-### 3. Run
-
-```bash
-python main.py
-```
-
-Browser automatically opens at `http://127.0.0.1:5000`
+Environment variables automatically override values in `config.yaml` at startup.
 
 ---
 
 ## Usage
 
-```bash
-# Default — webcam 0 + web dashboard
-python main.py
+```powershell
+# Live webcam + web dashboard (or double-click run.bat)
+.\.venv\Scripts\python.exe main.py
 
-# Different webcam
-python main.py --camera 1
+# Options
+.\.venv\Scripts\python.exe main.py --camera 1
+.\.venv\Scripts\python.exe main.py --no-tts
+.\.venv\Scripts\python.exe main.py --no-web
+.\.venv\Scripts\python.exe main.py --evaluate my_drive.mp4
 
-# Disable voice alerts
-python main.py --no-tts
-
-# Disable web dashboard
-python main.py --no-web
-
-# Run on a recorded video (offline evaluation)
-python main.py --evaluate my_drive.mp4
-
-# View history without webcam
-python web_only.py
-
-# Debug emergency alerts
-python debug_emergency.py
+# History & reports viewer (no webcam)
+.\.venv\Scripts\python.exe web_only.py
 ```
 
-**Keyboard shortcuts (OpenCV window):**
-| Key | Action |
-|---|---|
-| `ESC` | Quit |
-| `R` | Reset all counters |
+**Keyboard controls (OpenCV window):** `ESC` = quit · `R` = reset counters & Transformer buffer · `C` = recalibrate baseline.
 
 ---
 
-## Configuration Reference
+## Training the Temporal Sequence Transformer
 
-All settings in `config.yaml` — no code changes needed:
+```powershell
+# 1. Generate draft labelled CSVs from session logs (then manually verify/fix labels!)
+.\.venv\Scripts\python.exe training\prepare_labeled_csv.py --input reports\sessions --output datasets\labeled_sessions
 
-```yaml
-ear:
-  threshold: 0.25        # Lower = more sensitive to eye closure
-  drowsy_frames: 20      # Frames eyes must be closed before drowsy alert
-
-mar:
-  threshold: 0.35        # MediaPipe MAR; higher = less sensitive to yawning
-  yawn_min_frames: 18    # Frames mouth must be open
-
-head_pose:
-  yaw_limit: 30          # Max degrees left/right
-  pitch_low: -20         # Max degrees looking down
-  alert_frames: 35       # Frames off-road before alert (~1.2s @ 30fps)
-
-yolo:
-  phone_conf: 0.70       # Min confidence for phone detection (0-1)
-  skip_frames: 4         # Run YOLO every 4th frame (performance)
-
-alerts:
-  cooldown_seconds: 6.0  # Min gap between same alert
-  tts_rate: 150          # Speech speed
-
-emergency:
-  critical_fatigue_threshold: 75  # Score above which emergency fires
-  cooldown_minutes: 10            # Min gap between emergency alerts
+# 2. Train with session-grouped split (generates models\temporal_transformer.pt + reports\transformer_eval\ charts)
+.\.venv\Scripts\python.exe training\train_temporal_transformer.py --data datasets\labeled_sessions --epochs 25 --window-size 30 --stride 4 --output models\temporal_transformer.pt --export-onnx
 ```
-
----
-
-## How It Works
-
-```
-Webcam → OpenCV Frame
-           │
-           ├── YOLOv8 ──────────────→ Phone Detection
-           │
-           └── MediaPipe FaceMesh
-                    │
-                    ├── EAR ─────────→ Drowsiness
-                    ├── MAR ─────────→ Yawning
-                    └── solvePnP ───→ Head Pose
-                              │
-                    Fatigue Score (0-100)
-                              │
-              ┌───────────────┴──────────────┐
-              │                              │
-        Critical Monitor              Web Dashboard
-        (20s Drowsy+Head              (Flask SSE)
-         OR 10s Score 75+)
-              │
-    ┌─────────┴──────────┐
-    │                    │
-  Voice Alert    Emergency Alert
-  (SAPI TTS)    (Gmail + Telegram
-                 + Location
-                 + Rest Places)
-```
-
----
-
-## Alert Reference
-
-| Alert | Condition | Action |
-|---|---|---|
-| Drowsy | EAR < 0.25 for ~0.7s | Beep + Voice |
-| Yawning | MAR > 0.65 for ~0.6s | Beep + Voice |
-| Head Distracted | Pitch/Yaw/Roll exceeded for ~1.2s | Beep + Voice |
-| Phone Detected | YOLO conf >= 70% | Beep + Voice |
-| Critical Fatigue | Score 75+ for 10s | Strong beep + Voice + Email + Telegram |
-| Stop Now (Drowsy+Head) | Both for 20s | Urgent voice + Rest places on screen + Email + Telegram |
 
 ---
 
@@ -279,391 +119,22 @@ Webcam → OpenCV Frame
 
 | Library | Purpose |
 |---|---|
-| OpenCV | Frame capture, drawing, HUD |
-| MediaPipe | 478-point face mesh landmarks |
-| YOLOv8 (Ultralytics) | Real-time phone object detection |
-| SciPy | EAR/MAR Euclidean distance |
-| win32com SAPI | Windows native TTS (no internet) |
-| Flask | Web dashboard + SSE live stream |
-| Matplotlib | Session graph generation |
-| PyYAML | Config file management |
-| Requests | IP location + Telegram + OSM API |
-| smtplib | Gmail SMTP email alerts |
+| OpenCV | Video capture, `solvePnP`, gamma LUT, HUD |
+| MediaPipe `0.10.14` | 478-landmark FaceMesh & iris tracking |
+| Ultralytics YOLOv8n | Real-time cell phone detection |
+| PyTorch (CPU) | Lightweight Temporal Sequence Transformer |
+| NumPy / SciPy | Landmark geometry & signal math |
+| Flask | Live dashboard (SSE + MJPEG) & history UI |
+| Matplotlib | Metric & Transformer evaluation graphs |
+| `pywin32` / `pyttsx3` | Offline speech synthesis |
+| `winsound` + stdlib `wave` | Synthesized modern automotive chimes |
+| PyYAML / Requests / `smtplib` | Config, IP location, Telegram, OSM Overpass, Gmail |
 
 ---
 
-## Platform Support
-
-| OS | Status | Notes |
-|---|---|---|
-| Windows 10/11 | Full support | win32com TTS, winsound beep |
-| Linux | Partial | TTS uses pyttsx3 fallback |
-| macOS | Partial | TTS uses pyttsx3 fallback |
-
----
-
-## Session Report Example
-
-`reports/sessions/2026-04-23_14-30-00_summary.csv`:
-
-```
-session_date, duration_seconds, blink_count, yawn_count,
-drowsy_percent, distracted_percent, avg_fatigue_score,
-max_fatigue_score, risk_level
-2026-04-23 14:30:00, 1800, 142, 3, 2.1, 5.4, 18.3, 82.1, MODERATE
-```
-
----
-
-## Screenshots
-
-### Driver Monitoring Window
-
-![Dashboard](images/dashboard.png)
-
-
-## Demo
-
-- Real-time drowsiness detection
-- Phone distraction alerts
-- Live fatigue dashboard
-- Emergency alert system
-
-
-
-
-## Known Limitations
-
-| Limitation | Reason | Production Fix |
-|---|---|---|
-| Night detection partial | Consumer webcam has no IR sensor | IR/Night-vision camera (e.g. Raspberry Pi NoIR) |
-| IP location ~1-5km accuracy | No GPS hardware | USB GPS dongle (~Rs 500) |
-| OSM rest places incomplete | India OSM data sparse in cities | Google Places API |
-| Single face only | MediaPipe configured for 1 face | Increase max_num_faces |
-| Windows-only full support | winsound + win32com | Cross-platform audio library |
-
-> **Interview note:** Night detection uses CLAHE and gamma correction
-> for low-light enhancement, but consumer webcams lack IR capability.
-> In production, IR cameras (as used in Tesla Autopilot and Mobileye)
-> would be used for reliable 24/7 detection.
-
-## License
-
-This project is licensed under the MIT License © 2026 reddy kumar.
-
-You are free to use, modify and share this project with credit.
-
-## Author
-
-Developed by Reddy using OpenCV, MediaPipe, YOLOv8, Flask, and Python.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-<!-- # DMS — Driver Safety System v5
-
-> Real-time AI-powered driver monitoring system that detects drowsiness,
-> yawning, head distraction, and phone usage — with emergency alerts,
-> live web dashboard, GPS-based rest place suggestions, and session reports.
-
----
-
-## Features
-
-### Core Detection
-| Feature | Method | Alert Trigger |
-|---|---|---|
-| Drowsiness | Eye Aspect Ratio (EAR) via MediaPipe | Eyes closed ~0.7s |
-| Yawning | Mouth Aspect Ratio (MAR) via MediaPipe | Mouth open ~0.6s |
-| Head Distraction | solvePnP Euler angles (pitch/yaw/roll) | Head off-road ~1.2s |
-| Phone Detection | YOLOv8 (conf >= 70%) | Phone in frame |
-  
-### Fatigue Score System
-- Combined **0–100 fatigue score** from EAR + MAR + Head + Phone
-- Risk levels: `LOW` / `MODERATE` / `HIGH` / `CRITICAL`
-- Real-time color-coded ring on web dashboard
-
-### Critical State Monitor
-Two conditions trigger a **"Stop Vehicle Now"** alert:
-
-| Condition | Trigger |
-|---|---|
-| A — Drowsy + Head Tilt | Both sustained for **20 seconds** |
-| B — High Fatigue | Score 75+ for **10 seconds** |
-
-On trigger:
-- Urgent voice alert
-- Nearest rest places shown on screen (OpenStreetMap, 5km radius)
-- Email + Telegram sent to emergency contact with location + rest places
-
-### Emergency Alerts
-- **Gmail** — Email with location + rest places + Google Maps link
-- **Telegram Bot** — Instant message with same info
-- **IP-based Location** — City/region + Google Maps link (~1-5km accurate)
-- **Cooldown** — 10 minutes between alerts (configurable)
-
-### Web Dashboard (Flask)
-- Live real-time dashboard at `http://127.0.0.1:5000`
-- Fatigue score ring, EAR/MAR bars, status indicators, head pose
-- Session summary cards + graphs after session ends
-- History page with all past sessions + 7 graph types
-- Works during session AND after webcam is closed
-
-### Session Reports (CSV)
-Two files auto-generated per session in `reports/sessions/`:
-- `*_frames.csv` — per-frame EAR, MAR, pitch, yaw, fatigue score
-- `*_summary.csv` — total session summary with risk level
-
-### Voice Alerts
-- Windows native SAPI TTS (win32com) — no internet needed
-- Queue-based system — never blocks the main detection loop
-
----
-
-## Project Structure
-
-```
-driver_safety/
-├── main.py                        # Entry point
-├── web_only.py                    # Standalone history viewer
-├── debug_emergency.py             # Debug emergency alerts
-├── config.yaml                    # All thresholds (edit here, not in code)
-├── requirements.txt
-│
-├── detectors/
-│   ├── face_detectors.py          # EAR, MAR, HeadPose detector classes
-│   ├── phone_detector.py          # YOLOv8 phone detection
-│   └── fatigue_score.py           # 0-100 fatigue score calculator
-│
-├── alerts/
-│   └── alert_manager.py           # Beep + TTS with cooldown (queue-based)
-│
-├── safety/
-│   └── critical_state_monitor.py  # 2-condition critical state tracker
-│                                  # + OpenStreetMap rest place finder
-│
-├── emergency/
-│   └── emergency_alert.py         # Gmail + Telegram alerts with location
-│
-├── reports/
-│   └── session_reporter.py        # CSV frame log + session summary
-│
-├── ui/
-│   └── hud.py                     # All OpenCV drawing logic
-│
-└── web/
-    ├── server.py                  # Flask server + SSE + graph API
-    └── templates/
-        ├── dashboard.html         # Live dashboard UI
-        └── history.html           # Session history + graphs
-```
-
----
-
-## Setup
-
-### 1. Install Dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 2. Configure Emergency Alerts (Optional)
-
-Edit `config.yaml`:
-
-#### Gmail Setup
-1. Go to [myaccount.google.com](https://myaccount.google.com) → Security
-2. Enable **2-Step Verification**
-3. Go to **App Passwords** → Select Mail + Windows Computer
-4. Copy the 16-digit password
-
-```yaml
-emergency:
-  enabled: true
-  gmail:
-    enabled: true
-    sender_email:   "your.email@gmail.com"
-    app_password:   "xxxx xxxx xxxx xxxx"
-    receiver_email: "contact@gmail.com"
-```
-
-#### Telegram Setup
-1. Message [@BotFather](https://t.me/BotFather) → `/newbot`
-2. Copy the bot token
-3. Message [@userinfobot](https://t.me/userinfobot) → get your chat ID
-4. Start your new bot (send `/start` to it)
-
-```yaml
-  telegram:
-    enabled: true
-    bot_token: "1234567890:ABCdef..."
-    chat_id:   "123456789"
-```
-
-### 3. Run
-
-```bash
-python main.py
-```
-
-Browser automatically opens at `http://127.0.0.1:5000`
-
----
-
-## Usage
-
-```bash
-# Default — webcam 0 + web dashboard
-python main.py
-
-# Different webcam
-python main.py --camera 1
-
-# Disable voice alerts
-python main.py --no-tts
-
-# Disable web dashboard
-python main.py --no-web
-
-# Run on a recorded video (offline evaluation)
-python main.py --evaluate my_drive.mp4
-
-# View history without webcam
-python web_only.py
-
-# Debug emergency alerts
-python debug_emergency.py
-```
-
-**Keyboard shortcuts (OpenCV window):**
-| Key | Action |
-|---|---|
-| `ESC` | Quit |
-| `R` | Reset all counters |
-
----
-
-## Configuration Reference
-
-All settings in `config.yaml` — no code changes needed:
-
-```yaml
-ear:
-  threshold: 0.25        # Lower = more sensitive to eye closure
-  drowsy_frames: 20      # Frames eyes must be closed before drowsy alert
-
-mar:
-  threshold: 0.65        # Higher = less sensitive to yawning
-  yawn_min_frames: 18    # Frames mouth must be open
-
-head_pose:
-  yaw_limit: 30          # Max degrees left/right
-  pitch_low: -20         # Max degrees looking down
-  alert_frames: 35       # Frames off-road before alert (~1.2s @ 30fps)
-
-yolo:
-  phone_conf: 0.70       # Min confidence for phone detection (0-1)
-  skip_frames: 4         # Run YOLO every 4th frame (performance)
-
-alerts:
-  cooldown_seconds: 6.0  # Min gap between same alert
-  tts_rate: 150          # Speech speed
-
-emergency:
-  critical_fatigue_threshold: 75  # Score above which emergency fires
-  cooldown_minutes: 10            # Min gap between emergency alerts
-```
-
----
-
-## How It Works
-
-```
-Webcam → OpenCV Frame
-           │
-           ├── YOLOv8 ──────────────→ Phone Detection
-           │
-           └── MediaPipe FaceMesh
-                    │
-                    ├── EAR ─────────→ Drowsiness
-                    ├── MAR ─────────→ Yawning
-                    └── solvePnP ───→ Head Pose
-                              │
-                    Fatigue Score (0-100)
-                              │
-              ┌───────────────┴──────────────┐
-              │                              │
-        Critical Monitor              Web Dashboard
-        (20s Drowsy+Head              (Flask SSE)
-         OR 10s Score 75+)
-              │
-    ┌─────────┴──────────┐
-    │                    │
-  Voice Alert    Emergency Alert
-  (SAPI TTS)    (Gmail + Telegram
-                 + Location
-                 + Rest Places)
-```
-
----
-
-## Alert Reference
-
-| Alert | Condition | Action |
-|---|---|---|
-| Drowsy | EAR < 0.25 for ~0.7s | Beep + Voice |
-| Yawning | MAR > 0.65 for ~0.6s | Beep + Voice |
-| Head Distracted | Pitch/Yaw/Roll exceeded for ~1.2s | Beep + Voice |
-| Phone Detected | YOLO conf >= 70% | Beep + Voice |
-| Critical Fatigue | Score 75+ for 10s | Strong beep + Voice + Email + Telegram |
-| Stop Now (Drowsy+Head) | Both for 20s | Urgent voice + Rest places on screen + Email + Telegram |
-
----
-
-## Tech Stack
-
-| Library | Purpose |
-|---|---|
-| OpenCV | Frame capture, drawing, HUD |
-| MediaPipe | 478-point face mesh landmarks |
-| YOLOv8 (Ultralytics) | Real-time phone object detection |
-| SciPy | EAR/MAR Euclidean distance |
-| win32com SAPI | Windows native TTS (no internet) |
-| Flask | Web dashboard + SSE live stream |
-| Matplotlib | Session graph generation |
-| PyYAML | Config file management |
-| Requests | IP location + Telegram + OSM API |
-| smtplib | Gmail SMTP email alerts |
-
----
-
-## Platform Support
-
-| OS | Status | Notes |
-|---|---|---|
-| Windows 10/11 | Full support | win32com TTS, winsound beep |
-| Linux | Partial | TTS uses pyttsx3 fallback |
-| macOS | Partial | TTS uses pyttsx3 fallback |
-
----
-
-
-
+## Honest Limitations
+
+- Experimental prototype — **not** certified to automotive safety standards (ISO 26262 / Euro NCAP DMS).
+- Local Transformer training uses draft heuristic labels from a single driver; multi-driver human-annotated datasets (e.g., NTHU-DDD, UTA-RLDD, YawDD, State Farm) are required before claiming generalizable real-world accuracy.
+- Standard RGB webcams cannot monitor reliably in pitch-black darkness (requires NIR/IR camera hardware); dark sunglasses block eye/iris landmarks.
+- Frame-count triggers vary slightly with processing FPS (~`14–15 FPS` on CPU-only laptops).

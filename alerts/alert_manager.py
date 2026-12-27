@@ -10,13 +10,123 @@ Features:
 - Backwards compatible with single-shot triggers and one-off chimes.
 """
 
+import io
 import logging
+import math
+import os
 import platform
 import queue
+import struct
+import tempfile
 import threading
 import time
+import wave
 
 logger = logging.getLogger(__name__)
+
+_SAMPLE_RATE = 22050
+_CHIME_CACHE = {}
+_CHIME_FILE_CACHE = {}
+_CHIME_DIR = os.path.join(tempfile.gettempdir(), "driveguard_chimes")
+_CHIME_LOCK = threading.Lock()
+
+
+def _synthesize_chime(notes, *, gain=17000, alarm=False):
+    """Synthesize a smooth automotive alarm or chime WAV (pure stdlib, cached in memory)."""
+    key = (tuple(notes), int(gain), bool(alarm))
+    with _CHIME_LOCK:
+        cached = _CHIME_CACHE.get(key)
+        if cached is not None:
+            return cached
+        samples = []
+        for freq, dur_ms, gap_ms in notes:
+            n_frames = max(1, int(_SAMPLE_RATE * dur_ms / 1000.0))
+            attack = max(1, int(_SAMPLE_RATE * (0.006 if alarm else 0.012)))
+            release = max(1, int(_SAMPLE_RATE * (0.018 if alarm else 0.045)))
+            if freq <= 0:
+                samples.extend([0] * n_frames)
+            else:
+                for i in range(n_frames):
+                    t = i / _SAMPLE_RATE
+                    env = 1.0
+                    if i < attack:
+                        env = 0.5 * (1.0 - math.cos(math.pi * i / attack))
+                    elif i > n_frames - release:
+                        rem = n_frames - i
+                        env = 0.5 * (1.0 - math.cos(math.pi * rem / release))
+                    if alarm:
+                        # Rich urgent dual-harmonic automotive alarm with slight frequency vibrato
+                        f_inst = freq * (1.0 + 0.03 * math.sin(2.0 * math.pi * 12.0 * t))
+                        wave_val = (
+                            0.62 * math.sin(2.0 * math.pi * f_inst * t)
+                            + 0.25 * math.sin(2.0 * math.pi * (f_inst * 2.0) * t)
+                            + 0.13 * math.sin(2.0 * math.pi * (f_inst * 3.0) * t)
+                        )
+                        amp_env = env
+                    else:
+                        decay = math.exp(-3.2 * (t / max(0.05, dur_ms / 1000.0)))
+                        wave_val = (
+                            0.72 * math.sin(2.0 * math.pi * freq * t)
+                            + 0.18 * math.sin(2.0 * math.pi * (freq * 2.0) * t)
+                            + 0.10 * math.sin(2.0 * math.pi * (freq * 1.5) * t)
+                        )
+                        amp_env = env * (0.45 + 0.55 * decay)
+                    amp = int(max(-32767, min(32767, gain * amp_env * wave_val)))
+                    samples.append(amp)
+            if gap_ms > 0:
+                samples.extend([0] * int(_SAMPLE_RATE * gap_ms / 1000.0))
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(_SAMPLE_RATE)
+            wf.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+        data = buf.getvalue()
+        _CHIME_CACHE[key] = data
+        return data
+
+
+def _get_chime_path(notes, *, gain=17000, alarm=False) -> str:
+    """Return path to a cached synthesized WAV file (required by SND_FILENAME | SND_ASYNC)."""
+    key = (tuple(notes), int(gain), bool(alarm))
+    with _CHIME_LOCK:
+        cached = _CHIME_FILE_CACHE.get(key)
+        if cached and os.path.isfile(cached):
+            return cached
+    wav_bytes = _synthesize_chime(notes, gain=gain, alarm=alarm)
+    with _CHIME_LOCK:
+        os.makedirs(_CHIME_DIR, exist_ok=True)
+        fname = f"chime_{abs(hash(key))}.wav"
+        path = os.path.join(_CHIME_DIR, fname)
+        with open(path, "wb") as f:
+            f.write(wav_bytes)
+        _CHIME_FILE_CACHE[key] = path
+        return path
+
+
+# Automotive alarm + chime profiles: (freq_hz, duration_ms, pause_after_ms)
+CHIME_PATTERNS = {
+    # Urgent pulsing alarms (played louder with alarm=True)
+    "drowsy":         [(960.0, 140, 40), (1440.0, 140, 40), (960.0, 140, 40), (1440.0, 180, 320)],
+    "critical":       [(1046.5, 130, 35), (1568.0, 130, 35), (1046.5, 130, 35), (1568.0, 200, 260)],
+    "emergency":      [(1046.5, 130, 35), (1568.0, 130, 35), (1046.5, 130, 35), (1568.0, 200, 260)],
+    "stop_now":       [(1046.5, 130, 35), (1568.0, 130, 35), (1046.5, 130, 35), (1568.0, 200, 260)],
+    "urgent":         [(960.0, 140, 40), (1440.0, 140, 40), (960.0, 140, 40), (1440.0, 180, 320)],
+    # High-priority attention alarms
+    "phone":          [(880.0, 110, 40), (1318.5, 120, 60), (880.0, 110, 40), (1318.5, 160, 320)],
+    "driver_missing": [(587.33, 150, 50), (880.0, 170, 80), (587.33, 150, 50), (880.0, 190, 320)],
+    "camera_lost":    [(493.88, 170, 60), (659.25, 200, 300)],
+    # Warning chimes
+    "head":           [(659.25, 130, 45), (493.88, 170, 320)],
+    "gaze":           [(587.33, 120, 45), (440.00, 160, 320)],
+    "warning":        [(659.25, 120, 45), (493.88, 160, 180)],
+    "yawn":           [(523.25, 220, 60), (392.00, 260, 360)],
+    # Soft positive chimes
+    "break":          [(523.25, 140, 45), (659.25, 140, 45), (783.99, 260, 120)],
+    "calibrated":     [(659.25, 110, 35), (783.99, 110, 35), (1046.50, 260, 60)],
+}
+
+ALARM_IDS = {"drowsy", "critical", "emergency", "stop_now", "urgent", "phone", "driver_missing"}
 
 
 # ── Alert Profiles ────────────────────────────────────────────────────────────
@@ -68,6 +178,7 @@ class AlertManager:
         # Continuous beeper state
         self._beeping = False
         self._beeper_thread = None
+        self._speaking = False
 
         # Dedicated TTS worker
         self._tts_queue = queue.Queue()
@@ -182,9 +293,26 @@ class AlertManager:
             self._last_alert_time.pop(alert_id, None)
 
     def play_pattern(self, pattern_name: str):
-        """Plays a multi-tone acoustic melody once asynchronously."""
-        tones = self.PATTERNS.get(pattern_name, [(1000, 250)])
-        self._play_tones(tones)
+        """Plays a smooth synthesized automotive chime melody once asynchronously."""
+        if pattern_name in CHIME_PATTERNS:
+            notes = CHIME_PATTERNS[pattern_name]
+        else:
+            tones = self.PATTERNS.get(pattern_name, [(587, 160)])
+            notes = [(float(f), float(d), 40.0) for f, d in tones]
+
+        def _runner():
+            if self._is_windows:
+                import winsound
+                try:
+                    is_alarm = pattern_name in ALARM_IDS
+                    wav_path = _get_chime_path(notes, gain=26000 if is_alarm else 18000, alarm=is_alarm)
+                    winsound.PlaySound(wav_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                except Exception as exc:
+                    logger.warning(f"[Audio] Pattern playback error: {exc}")
+            else:
+                print("\a", end="", flush=True)
+
+        threading.Thread(target=_runner, daemon=True).start()
 
     # ── Continuous Beeper Thread ──────────────────────────────────────────────
     def _beeper_loop(self):
@@ -203,25 +331,37 @@ class AlertManager:
 
                 # Find highest priority alert profile
                 highest_prio = -1
+                chosen_id = "warning"
                 chosen_profile = DEFAULT_PROFILE
                 for a_id, info in self._active_alerts.items():
                     p = info.get("priority", 1)
                     if p > highest_prio:
                         highest_prio = p
+                        chosen_id = a_id
                         chosen_profile = ALERT_PROFILES.get(a_id, DEFAULT_PROFILE)
 
             tones = chosen_profile["tones"]
             gap = chosen_profile["gap"]
 
             if self._is_windows:
-                for freq, dur in tones:
+                notes = CHIME_PATTERNS.get(chosen_id, CHIME_PATTERNS["warning"])
+                is_alarm = chosen_id in ALARM_IDS
+                # Duck alarm slightly while voice guidance is speaking so both remain clear
+                gain = (14000 if self._speaking else 26000) if is_alarm else (10000 if self._speaking else 18000)
+                total_s = sum(d + g for _, d, g in notes) / 1000.0
+                try:
+                    wav_path = _get_chime_path(notes, gain=gain, alarm=is_alarm)
+                    winsound.PlaySound(wav_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                    waited = 0.0
+                    while waited < total_s and self._beeping:
+                        time.sleep(0.04)
+                        waited += 0.04
                     if not self._beeping:
-                        break
-                    try:
-                        winsound.Beep(int(freq), int(dur))
-                    except Exception:
-                        pass
-                time.sleep(gap)
+                        winsound.PlaySound(None, 0)
+                except Exception as exc:
+                    logger.warning(f"[Audio] Alarm playback error: {exc}")
+                if self._beeping:
+                    time.sleep(0.25 if self._speaking else gap)
             else:
                 print("\a", end="", flush=True)
                 time.sleep(0.20)
@@ -268,6 +408,7 @@ class AlertManager:
             if text is None:
                 break
             try:
+                self._speaking = True
                 if use_sapi and speaker is not None:
                     # Flag 0 = Synchronous on this worker thread (worker blocks, but main loop does not)
                     speaker.Speak(text, 0)
@@ -280,18 +421,21 @@ class AlertManager:
                 logger.warning(f"[TTS] Voice playback error: {e}")
                 print(f"[VOICE ALERT] {text}")
             finally:
+                self._speaking = False
                 self._tts_queue.task_done()
 
     # ── Helper for One-Shot Tones ─────────────────────────────────────────────
     def _play_tones(self, tones: list):
+        notes = [(float(f), float(d), 40.0) for f, d in tones]
+
         def _runner():
             if self._is_windows:
                 import winsound
-                for freq, dur in tones:
-                    try:
-                        winsound.Beep(max(37, min(32767, int(freq))), max(10, int(dur)))
-                    except Exception:
-                        pass
+                try:
+                    wav_path = _get_chime_path(notes, gain=20000, alarm=False)
+                    winsound.PlaySound(wav_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                except Exception as exc:
+                    logger.warning(f"[Audio] Tone playback error: {exc}")
             else:
                 print("\a", end="", flush=True)
 

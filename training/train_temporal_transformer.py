@@ -228,6 +228,8 @@ def train(
     best_f1 = -1.0
     best_state = None
     best_metrics = None
+    best_preds = None
+    history = {"loss": [], "val_acc": [], "val_macro_f1": []}
     for epoch in range(1, epochs + 1):
         model.train()
         total_loss = 0.0
@@ -246,10 +248,14 @@ def train(
             preds = model(val_x_t).argmax(dim=-1).cpu().numpy()
         metrics = compute_metrics(y_val, preds)
         avg_loss = total_loss / max(1, len(x_train_n))
+        history["loss"].append(round(avg_loss, 5))
+        history["val_acc"].append(round(metrics["accuracy"], 4))
+        history["val_macro_f1"].append(round(metrics["macro_f1"], 4))
         if metrics["macro_f1"] >= best_f1:
             best_f1 = metrics["macro_f1"]
             best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
             best_metrics = metrics
+            best_preds = preds.copy()
         if epoch == 1 or epoch % 5 == 0 or epoch == epochs:
             print(f"Epoch {epoch:02d}/{epochs} | loss={avg_loss:.4f} | val_acc={metrics['accuracy']:.3f} | val_macro_f1={metrics['macro_f1']:.3f}")
 
@@ -278,21 +284,80 @@ def train(
     print(f"\nSaved checkpoint: {output_path}")
     print(json.dumps(best_metrics, indent=2))
 
+    # Save honest evaluation artifacts (JSON + confusion matrix + training curves)
+    eval_dir = Path("reports/transformer_eval")
+    eval_dir.mkdir(parents=True, exist_ok=True)
+    eval_payload = {
+        "train_windows": int(len(x_train_n)),
+        "val_windows": int(len(x_val_n)),
+        "val_groups": sorted(val_groups),
+        "val_metrics": best_metrics,
+        "history": history,
+        "note": "Draft heuristic labels from local sessions; NOT independent human-annotated multi-driver ground truth.",
+    }
+    (eval_dir / "metrics.json").write_text(json.dumps(eval_payload, indent=2), encoding="utf-8")
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        cm = np.zeros((len(CLASSES), len(CLASSES)), dtype=int)
+        for t_idx, p_idx in zip(y_val, best_preds):
+            cm[int(t_idx), int(p_idx)] += 1
+
+        fig, ax = plt.subplots(figsize=(6, 5))
+        ax.imshow(cm, cmap="Blues")
+        ax.set_xticks(range(len(CLASSES)))
+        ax.set_yticks(range(len(CLASSES)))
+        ax.set_xticklabels(CLASSES, rotation=20)
+        ax.set_yticklabels(CLASSES)
+        ax.set_xlabel("Predicted")
+        ax.set_ylabel("Draft Label")
+        ax.set_title("Temporal Transformer — Held-Out Session Confusion Matrix")
+        thresh = max(1, cm.max() / 2)
+        for i in range(len(CLASSES)):
+            for j in range(len(CLASSES)):
+                ax.text(j, i, str(cm[i, j]), ha="center", va="center",
+                        color="white" if cm[i, j] > thresh else "black", fontsize=11, fontweight="bold")
+        fig.tight_layout()
+        fig.savefig(eval_dir / "confusion_matrix.png", dpi=130)
+        plt.close(fig)
+
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 3.8))
+        ep_range = range(1, len(history["loss"]) + 1)
+        ax1.plot(ep_range, history["loss"], marker="o", markersize=3, color="#4f46e5")
+        ax1.set(title="Training Loss", xlabel="Epoch", ylabel="Cross-Entropy Loss")
+        ax1.grid(True, alpha=0.3)
+        ax2.plot(ep_range, history["val_acc"], marker="o", markersize=3, color="#059669", label="Val Accuracy")
+        ax2.plot(ep_range, history["val_macro_f1"], marker="s", markersize=3, color="#d97706", label="Val Macro-F1")
+        ax2.set(title="Held-Out Session Metrics", xlabel="Epoch", ylabel="Score", ylim=(0, 1.05))
+        ax2.legend()
+        ax2.grid(True, alpha=0.3)
+        fig.tight_layout()
+        fig.savefig(eval_dir / "training_curves.png", dpi=130)
+        plt.close(fig)
+        print(f"Saved evaluation charts in: {eval_dir}")
+    except ImportError:
+        print("matplotlib unavailable; skipped evaluation charts.")
+
     if export_onnx:
-        model.load_state_dict(best_state)
-        model.to("cpu").eval()
-        onnx_path = output_path.with_suffix(".onnx")
-        dummy = torch.zeros(1, window_size, len(FEATURE_NAMES), dtype=torch.float32)
-        torch.onnx.export(
-            model,
-            dummy,
-            str(onnx_path),
-            input_names=["sequence"],
-            output_names=["logits"],
-            dynamic_axes={"sequence": {0: "batch"}, "logits": {0: "batch"}},
-            opset_version=17,
-        )
-        print(f"Exported ONNX: {onnx_path}")
+        try:
+            model.load_state_dict(best_state)
+            model.to("cpu").eval()
+            onnx_path = output_path.with_suffix(".onnx")
+            dummy = torch.zeros(1, window_size, len(FEATURE_NAMES), dtype=torch.float32)
+            torch.onnx.export(
+                model,
+                dummy,
+                str(onnx_path),
+                input_names=["sequence"],
+                output_names=["logits"],
+                dynamic_axes={"sequence": {0: "batch"}, "logits": {0: "batch"}},
+                opset_version=17,
+            )
+            print(f"Exported ONNX: {onnx_path}")
+        except Exception as exc:
+            print(f"ONNX export skipped ({type(exc).__name__}): {exc}")
 
     return checkpoint
 

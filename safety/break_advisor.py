@@ -55,17 +55,19 @@ class BreakAdvisor:
         if elapsed >= self.warning_sec and not self._warning_fired:
             self._warning_fired = True
             mins = int(elapsed // 60)
-            logger.info(f"[BreakAdvisor] 90-min fatigue advisory triggered ({mins} min driving).")
-            return f"DRIVE TIME: {mins}m — Plan a rest stop soon"
+            logger.info(f"[BreakAdvisor] Pre-warning fatigue advisory triggered ({mins} min driving).")
+            return f"You have been driving for {mins} minutes. Please plan a rest stop soon."
 
-        # Milestone 2: Max continuous driving reached (e.g., at 120 minutes)
+        # Milestone 2: Max continuous driving reached (e.g., at 120 minutes / 2 hours)
         if elapsed >= self.max_drive_sec:
             self.break_due = True
             if (now - self._last_alert_time) >= self.repeat_interval_sec:
                 self._last_alert_time = now
                 hrs = round(elapsed / 3600.0, 1)
                 logger.warning(f"[BreakAdvisor] Continuous driving limit reached ({hrs} hrs)!")
-                return f"REST BREAK DUE! Continuous driving {hrs}h"
+                if hrs >= 1.0:
+                    return f"You have been driving for {hrs} hours. Please take a break and rest."
+                return "Session time limit reached. Please take a break and rest."
 
         return ""
 

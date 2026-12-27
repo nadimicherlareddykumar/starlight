@@ -15,6 +15,7 @@ Features:
 import argparse
 import io
 import logging
+import os
 import sys
 import time
 import webbrowser
@@ -28,11 +29,12 @@ from alerts import AlertManager
 from detectors import (EARDetector, MARDetector, HeadPoseDetector,
                        PhoneDetector, FatigueScoreCalculator, NightEnhancer,
                        GazeDetector, DriverCalibrator,
-                       TemporalTransformerDetector)
+                       TemporalTransformerDetector, PerclosTracker)
 from ui import HUDRenderer
 from reports import SessionReporter
 from emergency import EmergencyAlertSystem
 from safety import CriticalStateMonitor, BreakAdvisor
+from safety.incident_recorder import IncidentClipRecorder
 from detectors.face_detectors import LEFT_EYE, RIGHT_EYE
 
 logging.basicConfig(
@@ -51,13 +53,27 @@ MOUTH_LANDMARKS = [78, 308, 13, 14, 82, 87, 312, 317]
 
 def load_config(path: str) -> dict:
     try:
-        with open(path) as f:
-            cfg = yaml.safe_load(f)
+        with open(path, encoding="utf-8") as f:
+            cfg = yaml.safe_load(f) or {}
         logger.info(f"Config loaded: {path}")
-        return cfg or {}
     except FileNotFoundError:
         logger.warning(f"Config not found: {path}. Default values will be used.")
-        return {}
+        cfg = {}
+
+    # Environment-variable overrides keep sensitive credentials out of config.yaml
+    env_map = {
+        "DRIVEGUARD_TELEGRAM_TOKEN": ("telegram", "bot_token"),
+        "DRIVEGUARD_TELEGRAM_CHAT_ID": ("telegram", "chat_id"),
+        "DRIVEGUARD_GMAIL_SENDER": ("gmail", "sender_email"),
+        "DRIVEGUARD_GMAIL_APP_PASSWORD": ("gmail", "app_password"),
+        "DRIVEGUARD_GMAIL_RECEIVER": ("gmail", "receiver_email"),
+    }
+    for env_key, (section, field) in env_map.items():
+        val = os.getenv(env_key)
+        if val:
+            cfg.setdefault("emergency", {}).setdefault(section, {})[field] = val
+            logger.info(f"Loaded emergency.{section}.{field} from env var {env_key}")
+    return cfg
 
 
 class FPSCounter:
@@ -166,6 +182,7 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
 
     # Optional Temporal Sequence Transformer (requires trained checkpoint)
     c_tx = cfg.get("temporal_transformer", {})
+    tx_fusion = bool(c_tx.get("fusion", False))
     tx_d = TemporalTransformerDetector(
         enabled=bool(c_tx.get("enabled", True)),
         model_path=str(c_tx.get("model_path", "models/temporal_transformer.pt")),
@@ -186,6 +203,24 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
     break_adv = BreakAdvisor(
         max_drive_minutes=float(c_brk.get("max_drive_minutes", 120.0)),
         warning_minutes=float(c_brk.get("warning_minutes", 90.0)),
+        repeat_interval_minutes=float(c_brk.get("repeat_interval_minutes", 15.0)),
+    )
+
+    max_drowsy_strikes = max(1, int(c_al.get("max_drowsy_strikes", 3)))
+    drowsy_strike_gap = float(c_al.get("drowsy_strike_gap_seconds", 3.0))
+
+    perclos_t = PerclosTracker(window_seconds=60.0, min_valid_seconds=10.0)
+    c_rec = cfg.get("incident_recording", {})
+    rec_enabled = bool(c_rec.get("enabled", True)) and not evaluate_path
+    incident_rec = (
+        IncidentClipRecorder(
+            output_dir=str(c_rec.get("output_dir", "reports/incidents")),
+            buffer_seconds=float(c_rec.get("buffer_seconds", 5.0)),
+            post_trigger_seconds=float(c_rec.get("post_trigger_seconds", 5.0)),
+            fps=15.0,
+            cooldown_seconds=float(c_rec.get("cooldown_seconds", 15.0)),
+        )
+        if rec_enabled else None
     )
 
     # Web Dashboard Server
@@ -251,6 +286,10 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
     gaze_dir = "CENTER"
     face_missing_since = None
     camera_lost_since = None
+    drowsy_episode_count = 0
+    was_drowsy = False
+    last_drowsy_end = 0.0
+    pull_over_latched = False
 
     try:
         while True:
@@ -402,16 +441,30 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                         alert_m.trigger("calibrated", speech="Driver baseline calibrated. Have a safe drive!", force=True)
 
                 # ── Drowsiness (EAR) ──────────────────────────────────
-                if ear_d.is_drowsy and not calibrator.is_calibrating:
+                now_d = time.time()
+                drowsy_now = bool(ear_d.is_drowsy and not calibrator.is_calibrating)
+                if drowsy_now:
+                    if not was_drowsy and (now_d - last_drowsy_end) >= drowsy_strike_gap:
+                        drowsy_episode_count += 1
+                        logger.warning(f"[Drowsy Strike] {drowsy_episode_count}/{max_drowsy_strikes}")
+                        if drowsy_episode_count >= max_drowsy_strikes and not pull_over_latched:
+                            pull_over_latched = True
+                            critical_monitor._show_rest_until = now_d + 60.0
+                            logger.warning("[Drowsy Latch] PULL OVER & TAKE REST latched until reset (R)!")
+                            emergency.check_and_alert(100.0)
                     hud.draw_alert(frame, "DROWSY ALERT!", 90)
-                    alert_m.set_alert(
-                        "drowsy", True,
-                        speech="Warning! You are drowsy. Please take a break.",
-                        priority=3,
-                    )
-                    alert_msg = "DROWSY ALERT"
+                    if not pull_over_latched:
+                        alert_m.set_alert(
+                            "drowsy", True,
+                            speech="Warning! You are drowsy. Please take a break.",
+                            priority=3,
+                        )
+                        alert_msg = "DROWSY ALERT"
                 else:
+                    if was_drowsy:
+                        last_drowsy_end = now_d
                     alert_m.set_alert("drowsy", False)
+                was_drowsy = drowsy_now
 
                 hud.draw_bar(frame, ear_d.eye_frames, ear_d.drowsy_frames,
                              270, 22, 170, 14, "Drowsy")
@@ -481,6 +534,22 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                 alert_m.set_alert("head", False)
                 alert_m.set_alert("gaze", False)
 
+            # ── PERCLOS (60s rolling eye-closure %) ───────────────────
+            if res.multi_face_landmarks and not calibrator.is_calibrating:
+                perclos_val, perclos_ok = perclos_t.update(ear_val < ear_d.threshold)
+            else:
+                perclos_val, perclos_ok = perclos_t.update(None)
+
+            # ── Rolling Dashcam Incident Clip Recorder ────────────────
+            if incident_rec is not None:
+                incident_rec.push_frame(frame)
+                if pull_over_latched:
+                    incident_rec.trigger("PULL_OVER_LATCHED")
+                elif ear_d.is_drowsy and not calibrator.is_calibrating:
+                    incident_rec.trigger("DROWSY")
+                elif phone_detected:
+                    incident_rec.trigger("PHONE")
+
             # ── Temporal Sequence Transformer (optional trained model) ─
             tx_res = tx_d.update(
                 ear=ear_val, mar=mar_val,
@@ -489,6 +558,14 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                 phone_detected=phone_detected,
                 face_detected=(res.multi_face_landmarks is not None),
             )
+
+            # Optional fusion mode: suppress single-spike drowsy/yawn alerts when Transformer
+            # is warmed up and confidently predicts ALERT. Off by default (fusion: false).
+            if tx_fusion and tx_res["available"] and tx_res["ready"] and tx_res["state"] == "ALERT" and (tx_res["confidence"] or 0.0) >= 0.85:
+                if ear_d.is_drowsy and not ear_d.eye_frames >= int(ear_d.drowsy_frames * 1.5):
+                    alert_m.set_alert("drowsy", False)
+                if mar_d.is_yawning:
+                    alert_m.set_alert("yawn", False)
 
             # ── Composite Fatigue Score ───────────────────────────────
             fatigue_score = fatigue_calc.calculate(
@@ -510,7 +587,21 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                 is_distracted=hp_d.is_distracted,
                 location=loc,
             )
-            if stop_alert:
+            if pull_over_latched:
+                alert_msg = "PULL OVER & TAKE REST! (Press R to Reset)"
+                alert_m.set_alert(
+                    "stop_now", True,
+                    speech="Warning! Repeated drowsiness detected. Please pull over safely and take a rest.",
+                    priority=3,
+                )
+                overlay = frame.copy()
+                cv2.rectangle(overlay, (0, H - 96), (W, H - 56), (0, 0, 220), -1)
+                cv2.addWeighted(overlay, 0.85, frame, 0.15, 0, frame)
+                cv2.putText(
+                    frame, "PULL OVER & TAKE REST! (Press R to Reset)", (14, H - 70),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2,
+                )
+            elif stop_alert:
                 alert_msg = stop_alert
                 alert_m.set_alert(
                     "stop_now", True,
@@ -571,6 +662,12 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                     driving_time=break_status["elapsed_str"],
                     break_due=break_status["break_due"],
                     break_remaining=break_status["remaining_str"],
+                    drowsy_strikes=drowsy_episode_count,
+                    max_drowsy_strikes=max_drowsy_strikes,
+                    pull_over_latched=pull_over_latched,
+                    perclos=perclos_val,
+                    perclos_valid=perclos_ok,
+                    incident_recording_enabled=bool(incident_rec is not None),
                     transformer_available=tx_res["available"],
                     transformer_ready=tx_res["ready"],
                     transformer_state=tx_res["state"],
@@ -607,6 +704,12 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                 tx_label = "TX: NO MODEL"
                 tx_color = (140, 140, 140)
             cv2.putText(frame, tx_label, (W - 220, H - 40), cv2.FONT_HERSHEY_SIMPLEX, 0.45, tx_color, 1)
+            strike_col = (0, 0, 220) if pull_over_latched else (0, 165, 255) if drowsy_episode_count >= max_drowsy_strikes - 1 and drowsy_episode_count > 0 else (180, 180, 180)
+            strike_txt = f"STRIKES: {drowsy_episode_count}/{max_drowsy_strikes}" + (" [LATCHED]" if pull_over_latched else "")
+            cv2.putText(frame, strike_txt, (W - 220, H - 58), cv2.FONT_HERSHEY_SIMPLEX, 0.45, strike_col, 1 if not pull_over_latched else 2)
+            pc_txt = f"PERCLOS: {perclos_val:.1f}%" if perclos_ok and perclos_val is not None else "PERCLOS: --"
+            pc_col = (0, 0, 220) if (perclos_val or 0) >= 30 else (0, 165, 255) if (perclos_val or 0) >= 15 else (0, 200, 0) if perclos_ok else (140, 140, 140)
+            cv2.putText(frame, pc_txt, (W - 220, H - 76), cv2.FONT_HERSHEY_SIMPLEX, 0.45, pc_col, 1)
 
             if update_frame:
                 update_frame(frame)
@@ -629,10 +732,16 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
                 gaze_d.reset()
                 phone_d.reset()
                 tx_d.reset()
+                perclos_t.reset()
                 break_adv.reset()
+                drowsy_episode_count = 0
+                was_drowsy = False
+                last_drowsy_end = 0.0
+                pull_over_latched = False
+                critical_monitor._show_rest_until = 0.0
                 for a_id in ("drowsy", "yawn", "head", "gaze", "phone", "driver_missing", "stop_now"):
                     alert_m.set_alert(a_id, False)
-                print("[INFO] Reset all counters.")
+                print("[INFO] Reset all counters and cleared pull-over alarm.")
 
     finally:
         # Immediate cleanup: silence beeper and alerts

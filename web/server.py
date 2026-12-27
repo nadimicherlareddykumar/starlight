@@ -18,11 +18,33 @@ import os
 import csv
 import io
 import glob
+import math
 import threading
 import logging
 from datetime import datetime
+from markupsafe import escape
 from flask import (Flask, Response, render_template,
                    jsonify, send_from_directory, request)
+
+
+def _load_graph_thresholds():
+    """Load active EAR/MAR thresholds from config.yaml with safe fallbacks."""
+    ear_th, mar_th, crit_th = 0.24, 0.45, 75.0
+    try:
+        import yaml
+        if os.path.exists("config.yaml"):
+            with open("config.yaml", encoding="utf-8") as f:
+                cfg = yaml.safe_load(f) or {}
+            ear_th = float(cfg.get("ear", {}).get("threshold", ear_th))
+            mar_th = float(cfg.get("mar", {}).get("threshold", mar_th))
+            crit_th = float(cfg.get("emergency", {}).get("critical_fatigue_threshold", crit_th))
+    except Exception:
+        pass
+    return {
+        "ear":           (ear_th, "#ff4757", f"Drowsy threshold ({ear_th:.2f})"),
+        "mar":           (mar_th, "#ff6b35", f"Yawn threshold ({mar_th:.2f})"),
+        "fatigue_score": (crit_th, "#ff4757", f"Critical threshold ({crit_th:.0f})"),
+    }
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +80,12 @@ _state = {
     "transformer_confidence": None,
     "transformer_probs": None,
     "transformer_buffer_pct": 0.0,
+    "perclos": None,
+    "perclos_valid": False,
+    "drowsy_strikes": 0,
+    "max_drowsy_strikes": 3,
+    "pull_over_latched": False,
+    "incident_recording_enabled": False,
 }
 _state_lock = threading.Lock()
 
@@ -168,6 +196,25 @@ def api_latest_summary():
     return jsonify({})
 
 
+@app.route("/api/incidents")
+def api_incidents():
+    """List auto-recorded dashcam incident clips."""
+    registry = os.path.join("reports", "incidents", "incidents.json")
+    if not os.path.isfile(registry):
+        return jsonify([])
+    try:
+        with open(registry, encoding="utf-8") as f:
+            return jsonify(json.load(f))
+    except Exception:
+        return jsonify([])
+
+
+@app.route("/incidents/<path:filename>")
+def serve_incident(filename):
+    directory = os.path.abspath(os.path.join("reports", "incidents"))
+    return send_from_directory(directory, filename)
+
+
 @app.route("/scorecard/<session_id>")
 def view_scorecard(session_id):
     directory = os.path.abspath(os.path.join("reports", "sessions"))
@@ -175,7 +222,7 @@ def view_scorecard(session_id):
     filepath = os.path.join(directory, filename)
     if os.path.exists(filepath):
         return send_from_directory(directory, filename)
-    return "<h3>Scorecard not found for session: " + session_id + "</h3>", 404
+    return f"<h3>Scorecard not found for session: {escape(session_id)}</h3>", 404
 
 
 @app.route("/api/csv/<session_id>")
@@ -205,9 +252,12 @@ def graph(session_id, metric):
             reader = csv.DictReader(f)
             for row in reader:
                 try:
-                    times.append(float(row["time_sec"]))
-                    values.append(float(row[metric]))
-                except (KeyError, ValueError):
+                    t = float(row["time_sec"])
+                    v = float(row[metric])
+                    if math.isfinite(t) and math.isfinite(v):
+                        times.append(t)
+                        values.append(v)
+                except (KeyError, TypeError, ValueError):
                     continue
 
         if not times:
@@ -220,11 +270,7 @@ def graph(session_id, metric):
         ax.fill_between(times, values, alpha=0.15, color="#00d4ff")
         ax.plot(times, values, color="#00d4ff", linewidth=1.5, alpha=0.9)
 
-        thresholds = {
-            "ear":           (0.25, "#ff4757", "Drowsy threshold"),
-            "mar":           (0.65, "#ff6b35", "Yawn threshold"),
-            "fatigue_score": (75,   "#ff4757", "Critical threshold"),
-        }
+        thresholds = _load_graph_thresholds()
         if metric in thresholds:
             val, col, lbl = thresholds[metric]
             ax.axhline(val, color=col, linestyle="--", alpha=0.7, linewidth=1)

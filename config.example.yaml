@@ -1,0 +1,85 @@
+# DriveGuard (DMS) Driver Safety System Configuration Template
+# Copy to config.yaml. Do NOT commit config.yaml with real credentials.
+# Prefer environment variables for secrets:
+#   DRIVEGUARD_TELEGRAM_TOKEN, DRIVEGUARD_TELEGRAM_CHAT_ID
+#   DRIVEGUARD_GMAIL_SENDER, DRIVEGUARD_GMAIL_APP_PASSWORD, DRIVEGUARD_GMAIL_RECEIVER
+
+ear:
+  threshold: 0.24        # Auto-calibrated during the first 5 seconds
+  drowsy_frames: 20      # Consecutive closed-eye frames before drowsy alert
+  blink_min_frames: 3
+
+mar:
+  threshold: 0.45        # MediaPipe MAR threshold for yawning
+  yawn_min_frames: 22    # Consecutive open-mouth frames before yawn alert
+
+head_pose:
+  yaw_limit: 35          # Max degrees looking left/right
+  pitch_low: -25         # Max degrees looking down
+  pitch_high: 25         # Max degrees looking up
+  roll_limit: 35         # Max degrees head tilt
+  alert_frames: 35       # Frames off-road before distraction alert
+
+yolo:
+  model: "yolov8n.pt"
+  phone_conf: 0.30
+  skip_frames: 2
+  phone_max_area: 0.50
+  confirmation_frames: 2
+
+alerts:
+  cooldown_seconds: 4.0
+  voice_repeat_seconds: 5.0
+  tts_rate: 150
+  max_drowsy_strikes: 3
+  drowsy_strike_gap_seconds: 3.0
+
+emergency:
+  enabled: false
+  critical_fatigue_threshold: 65
+  cooldown_minutes: 5
+  send_instant_alerts: false
+  instant_alert_cooldown: 15
+  gmail:
+    enabled: false
+    sender_email: ""
+    app_password: ""
+    receiver_email: ""
+  telegram:
+    enabled: false
+    bot_token: ""
+    chat_id: ""
+
+mediapipe:
+  max_num_faces: 1
+  min_detection_confidence: 0.5
+  min_tracking_confidence: 0.5
+
+calibration:
+  duration_seconds: 5.0
+  auto_start: true
+
+driver_presence:
+  missing_face_seconds: 3.0
+  camera_loss_seconds: 2.0
+
+break_advisor:
+  max_drive_minutes: 120.0
+  warning_minutes: 90.0
+  repeat_interval_minutes: 15.0
+
+temporal_transformer:
+  enabled: true
+  fusion: false          # Set true to let high-confidence ALERT predictions dampen brief false alarms
+  model_path: "models/temporal_transformer.pt"
+  window_size: 30
+  min_frames: 15
+  confidence_threshold: 0.60
+  device: "cpu"
+
+incident_recording:
+  enabled: true
+  output_dir: "reports/incidents"
+  buffer_seconds: 5.0
+  post_trigger_seconds: 5.0
+  cooldown_seconds: 15.0

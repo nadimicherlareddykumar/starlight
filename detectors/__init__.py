@@ -5,11 +5,13 @@ from .night_enhancer import NightEnhancer
 from .gaze_detector import GazeDetector
 from .calibrator import DriverCalibrator
 from .temporal_transformer import TemporalTransformerDetector
+from .perclos import PerclosTracker
 
 __all__ = [
     "EARDetector", "MARDetector", "HeadPoseDetector",
     "PhoneDetector", "FatigueScoreCalculator", "NightEnhancer",
     "GazeDetector", "DriverCalibrator", "TemporalTransformerDetector",
+    "PerclosTracker",
 ]
 
 
