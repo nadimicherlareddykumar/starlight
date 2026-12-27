@@ -40,6 +40,7 @@ emergency:
   cooldown_minutes: 5
   send_instant_alerts: false
   instant_alert_cooldown: 15
+  send_session_report: true
   gmail:
     enabled: false
     sender_email: ""

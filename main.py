@@ -761,6 +761,14 @@ def run(cfg, camera_index=0, no_tts=False, no_web=False, evaluate_path=None):
         print(f"\n[REPORT] Summary saved: {summary}")
         print(f"[REPORT] Frames CSV:    {reporter.frames_path}")
 
+        emergency.send_session_report(
+            summary,
+            extra={
+                "drowsy_strikes": drowsy_episode_count,
+                "pull_over_latched": pull_over_latched,
+            },
+        )
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="DMS Driver Safety System")

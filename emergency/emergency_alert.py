@@ -78,6 +78,7 @@ class EmergencyAlertSystem:
         # Cache location so we don't fetch on every call
         self._cached_location: dict = {}
         self._location_fetched: bool = False
+        self.send_report_on_exit: bool = bool(cfg.get("send_session_report", True))
 
         if self.enabled:
             self._verify_setup()
@@ -228,6 +229,86 @@ class EmergencyAlertSystem:
         except Exception as e:
             logger.error(f"[Telegram] {e}")
             print(f"[EMERGENCY TELEGRAM ERROR] {e}")
+
+    def send_session_report(self, summary_csv_path: str, extra: dict = None) -> bool:
+        """Send final session report summary + HTML scorecard to Telegram on exit."""
+        if not self.enabled or not self.telegram_enabled or not self.send_report_on_exit:
+            return False
+        try:
+            import csv
+            import os
+            import requests
+
+            if not summary_csv_path or not os.path.isfile(summary_csv_path):
+                return False
+
+            with open(summary_csv_path, newline="", encoding="utf-8") as f:
+                row = next(csv.DictReader(f), None)
+            if not row:
+                return False
+
+            t = self.telegram_cfg
+            token = t.get("bot_token")
+            chat_id = str(t.get("chat_id", ""))
+            if not token or not chat_id:
+                return False
+
+            extra = extra or {}
+            strikes = extra.get("drowsy_strikes", 0)
+            latched = "YES" if extra.get("pull_over_latched") else "No"
+            loc_display = self._cached_location.get("display", "")
+
+            text = (
+                f"📋 *DRIVEGUARD SESSION REPORT*\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"🗓 *Date:* `{row.get('session_date', '')}`\n"
+                f"⏱ *Duration:* `{row.get('duration_seconds', '0')}s`  |  *Frames:* `{row.get('total_frames', '0')}`\n"
+                f"🛡 *Safety Grade:* *{row.get('safety_grade', 'N/A')}* (`{row.get('safety_score', 'N/A')}/100`)\n"
+                f"⚠ *Risk Level:* `{row.get('risk_level', 'UNKNOWN')}`\n\n"
+                f"👁 *Blinks:* `{row.get('blink_count', '0')}`  |  *Drowsy:* `{row.get('drowsy_percent', '0')}%`\n"
+                f"🥱 *Yawns:* `{row.get('yawn_count', '0')}`  |  *Head Alerts:* `{row.get('head_alert_count', '0')}`\n"
+                f"👀 *Distracted:* `{row.get('distracted_percent', '0')}%`  |  *Phone Frames:* `{row.get('phone_frames', '0')}`\n"
+                f"😴 *Fatigue Avg / Max:* `{row.get('avg_fatigue_score', '0')} / {row.get('max_fatigue_score', '0')}`\n"
+                f"🚨 *Drowsy Strikes:* `{strikes}`  |  *Pull-Over Latched:* `{latched}`\n"
+            )
+            if loc_display and loc_display != "Location unavailable":
+                text += f"📍 *Location:* {loc_display}\n"
+            text += "\n_DriveGuard Driver Safety System_"
+
+            base_url = f"https://api.telegram.org/bot{token}"
+            resp = requests.post(
+                f"{base_url}/sendMessage",
+                data={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"},
+                timeout=10,
+            )
+            sent_ok = resp.status_code == 200
+            if sent_ok:
+                logger.info("[Telegram] Session report summary sent [OK]")
+                print("[TELEGRAM] Session report summary sent [OK]", flush=True)
+            else:
+                logger.error(f"[Telegram] Session report failed: {resp.text}")
+                print(f"[TELEGRAM ERROR] {resp.text}", flush=True)
+
+            # Attach the standalone HTML scorecard if generated
+            scorecard_path = summary_csv_path.replace("_summary.csv", "_scorecard.html")
+            if os.path.isfile(scorecard_path):
+                with open(scorecard_path, "rb") as doc:
+                    doc_resp = requests.post(
+                        f"{base_url}/sendDocument",
+                        data={"chat_id": chat_id, "caption": f"Safety Scorecard ({row.get('session_id', '')})"},
+                        files={"document": (os.path.basename(scorecard_path), doc, "text/html")},
+                        timeout=15,
+                    )
+                if doc_resp.status_code == 200:
+                    logger.info("[Telegram] HTML scorecard attached [OK]")
+                    print("[TELEGRAM] HTML scorecard sent [OK]", flush=True)
+                else:
+                    logger.warning(f"[Telegram] Scorecard upload failed: {doc_resp.text}")
+            return sent_ok
+        except Exception as e:
+            logger.error(f"[Telegram] Session report error: {e}")
+            print(f"[TELEGRAM ERROR] Session report failed: {e}", flush=True)
+            return False
 
 
 
